@@ -74,6 +74,10 @@ dependencies {
     implementation("eu.agno3.jcifs:jcifs-ng:2.1.10")
     implementation("commons-net:commons-net:3.11.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Abrir RAR, 7z, TAR, GZ...
+    implementation("org.apache.commons:commons-compress:1.21")
+    implementation("org.tukaani:xz:1.9")
+    implementation("com.github.junrar:junrar:7.5.5")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.13")
 }

@@ -129,7 +129,7 @@ enum class Find(val es: String, val en: String, val icon: String, val color: Int
 }
 
 object Finder {
-    private fun skip(p: String, trash: String) = p.endsWith("/Android/data") || p.endsWith("/Android/obb") || p == trash
+    private fun skip(p: String, trash: String) = p.endsWith("/Android/data") || p.endsWith("/Android/obb") || p == trash || p == Vault.path
 
     /** Recorre todo; para cada archivo llama a onFile(archivo, ¿está en carpeta oculta?) */
     private fun walk(ctx: Context, stop: () -> Boolean, onFile: (File, Boolean) -> Unit) {

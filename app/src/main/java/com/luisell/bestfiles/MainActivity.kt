@@ -69,7 +69,17 @@ class MainActivity : Activity() {
         host = FrameLayout(this).apply { setBackgroundColor(Pal.bg) }
         setContentView(host)
         if (hasAccess()) start() else showWelcome()
+        // la bóveda se cierra sola al apagar la pantalla
+        registerReceiver(screenOff, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
+
+    private val screenOff = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) { Vault.unlocked = false }
+    }
+
+    override fun onUserLeaveHint() { super.onUserLeaveHint(); Vault.unlocked = false }
+
+    override fun onDestroy() { super.onDestroy(); try { unregisterReceiver(screenOff) } catch (_: Exception) {} }
 
     @Suppress("DEPRECATION")
     fun paintBars() {
@@ -245,6 +255,9 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         } + listOf(
             tile("clouddl", 0xFF3D7BFF.toInt(), L.t("Descargar", "Download"), a.label(L.t("Desde un enlace", "From a link"), 11.5f, Pal.sub, lines = 2)) { downloadLink() },
             tile("trash", Pal.danger, L.t("Papelera", "Trash"), trashSub) { a.push(FilesScreen(a, Mode.TrashBin)) },
+            tile("chart", 0xFF0EA5E9.toInt(), L.t("Espacio", "Space"), a.label(L.t("Qué ocupa más", "What uses most"), 11.5f, Pal.sub, lines = 2)) { a.push(AnalyzerScreen(a, Storage.root)) },
+            tile("finger", 0xFF8B5CF6.toInt(), L.t("Bóveda", "Vault"), a.label(L.t("Carpeta secreta", "Secret folder"), 11.5f, Pal.sub, lines = 2)) { Vault.open(a) },
+            tile("dual", 0xFF14B8A6.toInt(), L.t("Doble panel", "Dual pane"), a.label(L.t("Dos carpetas a la vez", "Two folders at once"), 11.5f, Pal.sub, lines = 2)) { a.push(DualScreen(a, Storage.root, File(Storage.root, "Download").let { if (it.isDirectory) it else Storage.root })) },
         )
         grid3(tools)
 
@@ -520,6 +533,25 @@ class SettingsScreen(a: MainActivity) : Screen(a) {
         })
         card.addView(r, lp(MATCH, WRAP))
         col.addView(card, lp(MATCH, WRAP))
+
+        col.addView(head("finger", L.t("Bóveda", "Vault")))
+        val vc = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
+        vc.addView(a.label(L.t("Cambiar el PIN", "Change PIN"), 15.5f, Pal.text).apply {
+            setPadding(14.dp, 16.dp, 14.dp, 16.dp); background = ripple(null, 16f)
+            setOnClickListener { if (Vault.hasPin()) Vault.changePin(a) else Vault.open(a) }
+        }, lp(MATCH, WRAP))
+        if (Vault.canFinger(a)) {
+            val fr = a.hbox().apply { setPadding(14.dp, 8.dp, 8.dp, 8.dp) }
+            fr.addView(a.label(L.t("Abrir con huella", "Open with fingerprint"), 15.5f, Pal.text), lp(0, WRAP, 1f))
+            fr.addView(Switch(a).apply {
+                isChecked = Vault.useFinger
+                thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.accent, if (Pal.dark) 0xFFB0B6C2.toInt() else Color.WHITE))
+                trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.accentSoft or 0x66000000, Pal.line))
+                setOnCheckedChangeListener { _, c -> Vault.useFinger = c }
+            })
+            vc.addView(fr, lp(MATCH, WRAP))
+        }
+        col.addView(vc, lp(MATCH, WRAP))
 
         col.addView(head("trash", L.t("Papelera", "Trash")))
         col.addView(info(L.t("Lo que borras va a la papelera y se borra solo después de ${Trash.DAYS} días. Puedes recuperarlo antes.",

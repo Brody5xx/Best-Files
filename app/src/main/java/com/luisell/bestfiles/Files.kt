@@ -25,7 +25,7 @@ import androidx.recyclerview.widget.RecyclerView
 import java.io.File
 
 sealed class Mode {
-    class Folder(val start: File) : Mode()
+    class Folder(val start: File, val rootLabel: String? = null) : Mode()
     class Category(val cat: Cat) : Mode()
     object Search : Mode()
     object TrashBin : Mode()
@@ -33,7 +33,9 @@ sealed class Mode {
 }
 
 /** Pantalla de archivos: carpetas, categorías, búsqueda y papelera */
-class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
+class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : Screen(a) {
+    var other: FilesScreen? = null
+    private val isVault get() = mode is Mode.Folder && mode.start.absolutePath == Vault.path
     override val view = FrameLayout(a)
     private val ctx = a
     private val main = ctx.vbox()
@@ -128,7 +130,7 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
         }, lp(WRAP, WRAP).m(l = 4.dp))
         view.addView(pasteBar, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply { setMargins(12.dp, 0, 12.dp, 14.dp) })
         // botón flotante: carpeta nueva
-        if (isFolder) {
+        if (isFolder && !dual) {
             fab.setImageDrawable(Ic("newfolder", Color.WHITE, 2f))
             fab.setPadding(16.dp, 16.dp, 16.dp, 16.dp)
             fab.background = ripple(round(Pal.accent, 20f), 20f)
@@ -168,6 +170,9 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
                             Prefs.hidden = !Prefs.hidden; dir?.let { loadFolder(it, 0) }
                         },
                         PopMenu.Item("selall", L.t("Seleccionar todo", "Select all")) { selectAll() },
+                        PopMenu.Item("text", L.t("Archivo de texto nuevo", "New text file")) { newText() },
+                        PopMenu.Item("chart", L.t("Analizar espacio aquí", "Analyze space here")) { dir?.let { a.push(AnalyzerScreen(a, it)) } },
+                    ) + (if (dual) emptyList() else listOf(PopMenu.Item("dual", L.t("Doble panel", "Dual pane")) { dir?.let { a.push(DualScreen(a, it, Storage.root)) } })) + listOf(
                         PopMenu.Item(if (dir?.let { Favs.has(it) } == true) "starfill" else "star",
                             if (dir?.let { Favs.has(it) } == true) L.t("Quitar de favoritos", "Remove from favorites") else L.t("Agregar a favoritos", "Add to favorites")) {
                             dir?.let { d -> if (Favs.has(d)) { Favs.remove(d); Snack.show(view, L.t("Quitada de favoritos", "Removed from favorites")) } else { Favs.add(d); Snack.show(view, L.t("Agregada a favoritos", "Added to favorites")) } }
@@ -287,7 +292,9 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
                 loading.visibility = View.GONE
                 dir = d
                 adapter.setItems(s)
-                title.text = if (d.absolutePath == Storage.rootOf(d, ctx).absolutePath) Storage.label(d, ctx) else d.name
+                val rl = (mode as? Mode.Folder)?.rootLabel
+                title.text = if (rl != null && d.absolutePath == (mode as Mode.Folder).start.absolutePath) rl
+                    else if (d.absolutePath == Storage.rootOf(d, ctx).absolutePath) Storage.label(d, ctx) else d.name
                 sub.text = fmtItems(s.size)
                 updateCrumbs()
                 if (s.isEmpty()) showEmpty("folder", L.t("Esta carpeta está vacía", "This folder is empty")) else hideEmpty()
@@ -402,7 +409,7 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
             while (stack.isNotEmpty() && g == gen && total < 3000) {
                 val d = stack.removeLast()
                 val p = d.absolutePath
-                if (p.endsWith("/Android/data") || p.endsWith("/Android/obb") || p == trash) continue
+                if (p.endsWith("/Android/data") || p.endsWith("/Android/obb") || p == trash || p == Vault.path) continue
                 for (f in d.listFiles() ?: continue) {
                     if (!Prefs.hidden && f.name.startsWith(".")) continue
                     val isDir = f.isDirectory
@@ -421,7 +428,7 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
         }
     }
 
-    private fun refresh() {
+    fun refresh() {
         when (mode) {
             is Mode.Folder -> dir?.let { saveScroll(); loadFolder(it, 0) }
             is Mode.Category -> loadCategory(false)
@@ -433,6 +440,7 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
     }
 
     override fun resume() {
+        if (isVault && !Vault.unlocked) { a.pop(); return }
         updatePasteBar()
         if (mode !is Mode.Search) refresh()
     }
@@ -446,14 +454,15 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
     private fun updateCrumbs() {
         val d = dir ?: return
         crumbs.removeAllViews()
-        val root = Storage.rootOf(d, ctx)
+        val rl = (mode as? Mode.Folder)?.rootLabel
+        val root = if (rl != null) (mode as Mode.Folder).start else Storage.rootOf(d, ctx)
         val parts = ArrayList<File>()
         var f: File? = d
         while (f != null && f.absolutePath.length >= root.absolutePath.length) { parts.add(0, f); if (f.absolutePath == root.absolutePath) break; f = f.parentFile }
         parts.forEachIndexed { i, p ->
             val last = i == parts.size - 1
             if (i > 0) crumbs.addView(ImageView(ctx).apply { setImageDrawable(Ic("chev", Pal.sub)) }, lp(14.dp, 14.dp))
-            val t = ctx.label(if (i == 0) Storage.label(p, ctx) else p.name, 13.5f, if (last) Pal.accent else Pal.sub, last).apply {
+            val t = ctx.label(if (i == 0) (rl ?: Storage.label(p, ctx)) else p.name, 13.5f, if (last) Pal.accent else Pal.sub, last).apply {
                 setPadding(8.dp, 8.dp, 8.dp, 8.dp); background = ripple(if (last) round(Pal.accentSoft, 12f) else null, 12f)
                 setOnClickListener { if (!last) { loadFolder(p, -1) } }
             }
@@ -477,7 +486,7 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
         when (it.kind) {
             Kind.LOCKED -> decryptDialog(listOf(it.file))
             Kind.IMAGE, Kind.VIDEO, Kind.AUDIO, Kind.PDF, Kind.TEXT -> ViewerActivity.open(a, it.file)
-            Kind.ZIP -> if (extOf(it.name) == "zip") Dlg(ctx).title(it.name).message(fmtSize(it.size))
+            Kind.ZIP -> if (Extract.canExtract(it.name)) Dlg(ctx).title(it.name).message(fmtSize(it.size))
                 .option("extract", L.t("Extraer aquí", "Extract here")) { extract(it.file) }
                 .option("open", L.t("Abrir con otra app", "Open with another app")) { Open.with(a, it.file, true) }
                 .show() else Open.with(a, it.file, true)
@@ -565,8 +574,8 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
             selAction("trash", L.t("Borrar para siempre", "Delete forever"), Pal.danger) { deleteForeverSel() }
             return
         }
-        selAction("copy", L.t("Copiar", "Copy")) { toClip(false) }
-        selAction("move", L.t("Mover", "Move")) { toClip(true) }
+        selAction("copy", if (dual) L.t("Copiar allá", "Copy over") else L.t("Copiar", "Copy")) { toClip(false) }
+        selAction("move", if (dual) L.t("Mover allá", "Move over") else L.t("Mover", "Move")) { toClip(true) }
         renameBtn = selAction("edit", L.t("Renombrar", "Rename")) { rename() }
         selAction("trash", L.t("Borrar", "Delete"), Pal.danger) { delete() }
         selActionV("more", L.t("Más", "More")) { v -> moreSel(v) }
@@ -594,7 +603,13 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
             exitSelection(); Snack.show(view, L.t("Favoritos actualizados", "Favorites updated"))
         })
         if (sel.size == 1 && !sel[0].isDir) items.add(PopMenu.Item("open", L.t("Abrir con...", "Open with...")) { Open.with(a, sel[0].file, true) })
-        if (sel.size == 1 && extOf(sel[0].name) == "zip") items.add(PopMenu.Item("extract", L.t("Extraer aquí", "Extract here")) { exitSelection(); extract(sel[0].file) })
+        if (isVault) items.add(PopMenu.Item("download", L.t("Sacar a Descargas", "Move out to Downloads")) {
+            exitSelection(); transfer(sel.map { it.file }, File(Storage.root, "Download").apply { mkdirs() }, true)
+        }) else items.add(PopMenu.Item("lock", L.t("Mover a la bóveda", "Move to vault")) {
+            exitSelection()
+            Vault.moveIn(a, sel.map { it.file }) { err -> refresh(); if (err == null) Snack.show(view, L.t("Guardado en la bóveda", "Moved to the vault"), L.t("Abrir", "Open")) { Vault.open(a) } }
+        })
+        if (sel.size == 1 && Extract.canExtract(sel[0].name)) items.add(PopMenu.Item("extract", L.t("Extraer aquí", "Extract here")) { exitSelection(); extract(sel[0].file) })
         if (!isFolder && sel.size == 1) items.add(PopMenu.Item("folder", L.t("Ir a la carpeta", "Go to folder")) {
             exitSelection(); sel[0].file.parentFile?.let { a.push(FilesScreen(a, Mode.Folder(it))) }
         })
@@ -608,6 +623,8 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
     private fun toClip(cut: Boolean) {
         val f = files()
         if (f.isEmpty()) return
+        val o = other
+        if (o != null) { val d = o.dir ?: return; exitSelection(); transfer(f, d, cut); return }
         a.clip = f; a.clipCut = cut
         exitSelection()
         if (!isFolder) a.push(FilesScreen(a, Mode.Folder(Storage.root)))
@@ -632,19 +649,34 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
     private fun paste() {
         val src = a.clip ?: return
         val d = dir ?: return
-        val cut = a.clipCut
+        transfer(src, d, a.clipCut)
+    }
+
+    /** Copia o mueve archivos a una carpeta */
+    fun transfer(src: List<File>, d: File, cut: Boolean) {
         var result: List<File> = emptyList()
         var old: List<File> = emptyList()
         Ops.run(a, if (cut) L.t("Moviendo", "Moving") else L.t("Copiando", "Copying"), { job ->
             if (cut) old = Ops.filePaths(src)
             result = if (cut) Ops.move(src, d, job) else Ops.copy(src, d, job)
         }) { err ->
-            a.clip = null
+            if (a.clip === src) a.clip = null
             if (old.isNotEmpty()) Ops.scan(ctx, old)
             Ops.scan(ctx, result)
-            refresh(); updatePasteBar()
+            refresh(); other?.refresh(); updatePasteBar()
             if (err == null) Snack.show(view, (if (cut) L.t("Movido: ", "Moved: ") else L.t("Copiado: ", "Copied: ")) + fmtItems(result.size).lowercase())
             else if (err !is Cancelled) Snack.show(view, L.t("Error: ", "Error: ") + (err.message ?: ""))
+        }
+    }
+
+    private fun newText() {
+        val d = dir ?: return
+        a.askName(L.t("Archivo de texto nuevo", "New text file"), L.t("Nota.txt", "Note.txt"), L.t("Crear", "Create")) { n0 ->
+            val n = if (n0.contains('.')) n0 else "$n0.txt"
+            val f = Ops.unique(d, n)
+            try { f.createNewFile() } catch (_: Exception) {}
+            if (!f.exists()) { ctx.toast(L.t("No se pudo crear", "Couldn't create")); return@askName }
+            refresh(); ViewerActivity.open(a, f, edit = true)
         }
     }
 
@@ -730,7 +762,7 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
     private fun extract(z: File) {
         var out: File? = null
         val parent = z.parentFile ?: return
-        Ops.run(a, L.t("Extrayendo", "Extracting"), { job -> out = Ops.unzip(z, parent, job) }) { err ->
+        Ops.run(a, L.t("Extrayendo", "Extracting"), { job -> out = Extract.run(z, parent, job) }) { err ->
             out?.let { Ops.scan(ctx, listOf(it)) }
             refresh()
             if (err != null) {

@@ -45,8 +45,8 @@ import kotlin.math.abs
 /** Visor: fotos, videos, música, PDF y texto dentro de la app */
 class ViewerActivity : Activity() {
     companion object {
-        fun open(a: Activity, f: File) {
-            a.startActivity(Intent(a, ViewerActivity::class.java).putExtra("path", f.absolutePath))
+        fun open(a: Activity, f: File, edit: Boolean = false) {
+            a.startActivity(Intent(a, ViewerActivity::class.java).putExtra("path", f.absolutePath).putExtra("edit", edit))
             @Suppress("DEPRECATION") a.overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
         }
     }
@@ -65,6 +65,14 @@ class ViewerActivity : Activity() {
     private var uiShown = true
     private val tick = Runnable { tickAudio() }
     private var audioViews: AudioViews? = null
+    // editor de texto
+    private var editing = false
+    private var dirty = false
+    private var editBox: android.widget.EditText? = null
+    private var readView: TextView? = null
+    private var textScroll: ScrollView? = null
+    private var textLoaded = false
+    private var tooBig = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,12 +97,13 @@ class ViewerActivity : Activity() {
             setPadding(6.dp, 8.dp, 6.dp, 8.dp)
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xB3000000.toInt(), 0x00000000))
         }
-        bar.addView(iconBtn("back", Color.WHITE) { finish() })
+        bar.addView(iconBtn("back", Color.WHITE) { @Suppress("DEPRECATION") onBackPressed() })
         val col = vbox()
         titleT = label("", 16f, Color.WHITE, true, 1)
         countT = label("", 12f, 0xCCFFFFFF.toInt(), lines = 1)
         col.addView(titleT, lp(MATCH, WRAP)); col.addView(countT, lp(MATCH, WRAP).m(t = 3.dp))
         bar.addView(col, lp(0, WRAP, 1f).m(l = 4.dp))
+        bar.addView(iconBtn("edit", Color.WHITE) { if (editing) save() else startEdit() }.apply { tag = "edit" })
         bar.addView(iconBtn("tv", Color.WHITE) { Cast.show(this, file) }.apply { tag = "tv" })
         bar.addView(iconBtn("share", Color.WHITE) { Open.share(this, listOf(file)) })
         bar.addView(iconBtn("open", Color.WHITE) { Open.with(this, file, true) })
@@ -105,6 +114,7 @@ class ViewerActivity : Activity() {
 
     private fun setTitle() {
         titleT.text = file.name
+        (top as? android.view.ViewGroup)?.findViewWithTag<View>("edit")?.visibility = if (kindOf(file.name, false) == Kind.TEXT || file.length() == 0L) View.VISIBLE else View.GONE
         (top as? android.view.ViewGroup)?.findViewWithTag<View>("tv")?.visibility = kindOf(file.name, false).let { if (it == Kind.IMAGE || it == Kind.VIDEO || it == Kind.AUDIO) View.VISIBLE else View.GONE }
         countT.text = (if (siblings.size > 1) "${index + 1} / ${siblings.size}  ·  " else "") + fmtSize(file.length())
     }
@@ -344,13 +354,74 @@ class ViewerActivity : Activity() {
         val f = file
         Ops.io.execute {
             val max = 1_500_000
+            tooBig = f.length() > max
             val txt = try {
                 val bytes = f.inputStream().use { s -> val b = ByteArray(minOf(f.length(), max.toLong()).toInt()); var o = 0; while (o < b.size) { val r = s.read(b, o, b.size - o); if (r < 0) break; o += r }; b }
                 String(bytes, Charsets.UTF_8) + if (f.length() > max) L.t("\n\n… (archivo muy largo, se muestra solo el principio)", "\n\n… (very long file, only the beginning is shown)") else ""
             } catch (e: Exception) { L.t("No se pudo leer el archivo", "Couldn't read the file") }
-            Ops.main.post { tv.text = txt }
+            Ops.main.post {
+                tv.text = txt; textLoaded = true
+                if (intent.getBooleanExtra("edit", false) && !editing) startEdit()
+            }
         }
+        readView = tv; textScroll = sv
         return sv
+    }
+
+    private fun startEdit() {
+        if (!textLoaded) return
+        if (tooBig) { toast(L.t("El archivo es muy grande para editarlo aquí", "The file is too big to edit here")); return }
+        val sv = textScroll ?: return
+        val rv = readView ?: return
+        val et = android.widget.EditText(this).apply {
+            setText(rv.text); textSize = 15f; setTextColor(Pal.text); typeface = rv.typeface
+            background = null; gravity = Gravity.TOP or Gravity.START
+            setPadding(18.dp, 78.dp, 18.dp, 300.dp); setLineSpacing(0f, 1.25f)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) { dirty = true }
+                override fun afterTextChanged(s: android.text.Editable?) {}
+            })
+        }
+        sv.removeAllViews(); sv.addView(et)
+        editBox = et; editing = true; dirty = false
+        (top as? android.view.ViewGroup)?.findViewWithTag<ImageView>("edit")?.setImageDrawable(Ic("check", Color.WHITE, 2.4f))
+        titleT.text = L.t("Editando: ", "Editing: ") + file.name
+        et.requestFocus(); et.setSelection(et.text.length)
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(et, 0)
+    }
+
+    private fun save(close: Boolean = false) {
+        val et = editBox ?: return
+        val text = et.text.toString()
+        try {
+            val tmp = File(file.parentFile, ".${file.name}.tmp")
+            tmp.writeText(text)
+            if (!tmp.renameTo(file)) { file.writeText(text); tmp.delete() }
+            Ops.scan(this, listOf(file))
+            dirty = false
+            toast(L.t("Guardado", "Saved"))
+        } catch (e: Exception) { toast(L.t("No se pudo guardar: ", "Couldn't save: ") + (e.message ?: "")); return }
+        if (close) { finish(); return }
+        editing = false
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(et.windowToken, 0)
+        readView?.text = text
+        textScroll?.let { it.removeAllViews(); it.addView(readView) }
+        (top as? android.view.ViewGroup)?.findViewWithTag<ImageView>("edit")?.setImageDrawable(Ic("edit", Color.WHITE))
+        setTitle()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (editing && dirty) {
+            Dlg(this).title(L.t("¿Guardar los cambios?", "Save changes?"))
+                .btn(L.t("No guardar", "Don't save"), Pal.danger) { finish() }
+                .btn(L.t("Guardar", "Save")) { save(true) }.show()
+            return
+        }
+        @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     private fun info() {

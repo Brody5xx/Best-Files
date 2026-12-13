@@ -53,7 +53,7 @@ object Cats {
             Cat.ZIPS -> likeExt(ZIP_EXT)
             Cat.DOWNLOADS, Cat.APPS -> "1=0"
         }
-        return "($base) AND ${MediaStore.Files.FileColumns.DATA} NOT LIKE '%/.BestFilesTrash/%'"
+        return "($base) AND ${MediaStore.Files.FileColumns.DATA} NOT LIKE '%/.BestFilesTrash/%' AND ${MediaStore.Files.FileColumns.DATA} NOT LIKE '%/.BestFilesVault/%'"
     }
 
     fun query(ctx: Context, c: Cat, limit: Int = Int.MAX_VALUE): List<FItem> {
