@@ -1,0 +1,760 @@
+package com.luisell.bestfiles
+
+import android.graphics.Color
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.View
+import android.view.animation.AlphaAnimation
+import android.view.animation.AnimationSet
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.LayoutAnimationController
+import android.view.animation.OvershootInterpolator
+import android.view.animation.TranslateAnimation
+import android.view.inputmethod.EditorInfo
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import java.io.File
+
+sealed class Mode {
+    class Folder(val start: File) : Mode()
+    class Category(val cat: Cat) : Mode()
+    object Search : Mode()
+    object TrashBin : Mode()
+}
+
+/** Pantalla de archivos: carpetas, categorías, búsqueda y papelera */
+class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
+    override val view = FrameLayout(a)
+    private val ctx = a
+    private val main = ctx.vbox()
+    private val bar = ctx.hbox().apply { setPadding(6.dp, 6.dp, 6.dp, 6.dp); minimumHeight = 60.dp }
+    private val selBarTop = ctx.hbox().apply { setPadding(6.dp, 6.dp, 6.dp, 6.dp); minimumHeight = 60.dp; visibility = View.GONE }
+    private val title = ctx.label("", 20f, Pal.text, true, 1)
+    private val sub = ctx.label("", 12.5f, Pal.sub, lines = 1)
+    private val selCount = ctx.label("", 19f, Pal.text, true, 1)
+    private val crumbs = ctx.hbox().apply { setPadding(14.dp, 0, 14.dp, 0) }
+    private val crumbScroll = HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(crumbs) }
+    private val rv = RecyclerView(ctx)
+    private val empty = ctx.vbox().apply { gravity = Gravity.CENTER; visibility = View.GONE }
+    private val emptyIcon = ImageView(ctx)
+    private val emptyText = ctx.label("", 15f, Pal.sub).apply { gravity = Gravity.CENTER }
+    private val loading = ProgressBar(ctx).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Pal.accent); visibility = View.GONE }
+    private val selBar = ctx.hbox().apply { background = round(Pal.card, 24f); elevation = 12f.dp; setPadding(6.dp, 6.dp, 6.dp, 6.dp); visibility = View.GONE }
+    private val pasteBar = ctx.hbox().apply { background = round(Pal.card, 24f); elevation = 12f.dp; setPadding(16.dp, 8.dp, 8.dp, 8.dp); visibility = View.GONE }
+    private val pasteText = ctx.label("", 14.5f, Pal.text, true, 2)
+    private val fab = ImageView(ctx)
+    private var searchField: android.widget.EditText? = null
+    private var searchSpin: ProgressBar? = null
+
+    var dir: File? = null
+    private var renameBtn: View? = null
+    private var gen = 0
+    private val scrollMemory = HashMap<String, Pair<Int, Int>>()
+    private val adapter = FileAdapter({ it, p -> click(it, p) }, { it, p -> longClick(it, p) }, if (mode is Mode.TrashBin) ::trashSub else if (mode is Mode.Search) ::searchSub else null)
+
+    private val isFolder get() = mode is Mode.Folder
+    private val isTrash get() = mode is Mode.TrashBin
+    private val isCat get() = mode is Mode.Category
+    private val sortKey get() = if (isCat) "c_" else ""
+    private var sortBy: Int
+        get() = Prefs.sp.getInt(sortKey + "sortBy", if (isCat) 1 else 0); set(v) = Prefs.sp.edit().putInt(sortKey + "sortBy", v).apply()
+    private var sortDesc: Boolean
+        get() = Prefs.sp.getBoolean(sortKey + "sortDesc", isCat); set(v) = Prefs.sp.edit().putBoolean(sortKey + "sortDesc", v).apply()
+    private var grid: Boolean
+        get() = when (mode) {
+            is Mode.Category -> Prefs.sp.getBoolean("grid_" + mode.cat.name, mode.cat == Cat.IMAGES || mode.cat == Cat.VIDEOS)
+            else -> Prefs.grid
+        }
+        set(v) { if (mode is Mode.Category) Prefs.sp.edit().putBoolean("grid_" + mode.cat.name, v).apply() else Prefs.grid = v }
+
+    init {
+        view.setBackgroundColor(Pal.bg)
+        view.addView(main, FrameLayout.LayoutParams(MATCH, MATCH))
+        buildBar()
+        main.addView(bar, lp(MATCH, WRAP))
+        main.addView(selBarTop, lp(MATCH, WRAP))
+        if (isFolder) main.addView(crumbScroll, lp(MATCH, 36.dp).m(b = 4.dp))
+        if (mode is Mode.Search) buildSearch()
+        val content = FrameLayout(ctx)
+        content.addView(rv, FrameLayout.LayoutParams(MATCH, MATCH))
+        empty.addView(emptyIcon, lp(64.dp, 64.dp))
+        empty.addView(emptyText, lp(WRAP, WRAP).m(t = 14.dp))
+        content.addView(empty, FrameLayout.LayoutParams(MATCH, MATCH).apply { bottomMargin = 80.dp })
+        content.addView(loading, FrameLayout.LayoutParams(40.dp, 40.dp, Gravity.CENTER))
+        main.addView(content, lp(MATCH, 0, 1f))
+
+        rv.clipToPadding = false
+        rv.setPadding(8.dp, 0, 8.dp, 110.dp)
+        rv.adapter = adapter
+        rv.itemAnimator?.changeDuration = 120
+        val set = AnimationSet(true).apply {
+            addAnimation(AlphaAnimation(0f, 1f)); addAnimation(TranslateAnimation(0f, 0f, 18f.dp, 0f))
+            duration = 300; interpolator = DecelerateInterpolator(2f)
+        }
+        rv.layoutAnimation = LayoutAnimationController(set, 0.06f)
+        applyLayout()
+
+        // barra de selección (abajo)
+        view.addView(selBar, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply { setMargins(12.dp, 0, 12.dp, 14.dp) })
+        buildSelBar()
+        // barra de pegar
+        pasteBar.addView(ImageView(ctx).apply { setImageDrawable(Ic("paste", Pal.accent)) }, lp(22.dp, 22.dp).m(r = 12.dp))
+        pasteBar.addView(pasteText, lp(0, WRAP, 1f))
+        pasteBar.addView(ctx.label(L.t("Cancelar", "Cancel"), 14.5f, Pal.sub, true).apply {
+            setPadding(12.dp, 12.dp, 12.dp, 12.dp); background = ripple(null, 14f)
+            setOnClickListener { a.clip = null; updatePasteBar() }
+        })
+        pasteBar.addView(ctx.label(L.t("Pegar aquí", "Paste here"), 14.5f, Color.WHITE, true).apply {
+            setPadding(16.dp, 12.dp, 16.dp, 12.dp); background = ripple(round(Pal.accent, 16f), 16f)
+            setOnClickListener { paste() }; press()
+        }, lp(WRAP, WRAP).m(l = 4.dp))
+        view.addView(pasteBar, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply { setMargins(12.dp, 0, 12.dp, 14.dp) })
+        // botón flotante: carpeta nueva
+        if (isFolder) {
+            fab.setImageDrawable(Ic("newfolder", Color.WHITE, 2f))
+            fab.setPadding(16.dp, 16.dp, 16.dp, 16.dp)
+            fab.background = ripple(round(Pal.accent, 20f), 20f)
+            fab.elevation = 8f.dp
+            fab.setOnClickListener { newFolder() }
+            fab.press(0.88f)
+            view.addView(fab, FrameLayout.LayoutParams(58.dp, 58.dp, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, 20.dp, 22.dp) })
+            fab.scaleX = 0f; fab.scaleY = 0f
+            fab.animate().scaleX(1f).scaleY(1f).setStartDelay(250).setDuration(400).setInterpolator(OvershootInterpolator(2f)).start()
+        }
+
+        when (mode) {
+            is Mode.Folder -> loadFolder(mode.start, 1)
+            is Mode.Category -> loadCategory(true)
+            is Mode.TrashBin -> loadTrash(true)
+            is Mode.Search -> showEmpty("search", L.t("Escribe para buscar en todo el teléfono", "Type to search your whole phone"))
+        }
+        updatePasteBar()
+    }
+
+    // ---------- Barra de arriba ----------
+    private fun buildBar() {
+        bar.addView(ctx.iconBtn("back") { a.onBackPressed() })
+        val col = ctx.vbox()
+        col.addView(title, lp(MATCH, WRAP)); col.addView(sub, lp(MATCH, WRAP).m(t = 3.dp))
+        bar.addView(col, lp(0, WRAP, 1f).m(l = 4.dp))
+        when (mode) {
+            is Mode.Folder -> {
+                bar.addView(ctx.iconBtn("search") { a.push(FilesScreen(a, Mode.Search)) })
+                bar.addView(ctx.iconBtn(if (grid) "list" else "grid") { toggleGrid(it as ImageView) })
+                bar.addView(ctx.iconBtn("more") { v ->
+                    PopMenu.show(v, listOf(
+                        PopMenu.Item("newfolder", L.t("Carpeta nueva", "New folder")) { newFolder() },
+                        PopMenu.Item("sort", L.t("Ordenar", "Sort")) { sortDialog() },
+                        PopMenu.Item("eye", if (Prefs.hidden) L.t("Ocultar archivos ocultos", "Hide hidden files") else L.t("Ver archivos ocultos", "Show hidden files")) {
+                            Prefs.hidden = !Prefs.hidden; dir?.let { loadFolder(it, 0) }
+                        },
+                        PopMenu.Item("selall", L.t("Seleccionar todo", "Select all")) { selectAll() },
+                    ))
+                })
+            }
+            is Mode.Category -> {
+                bar.addView(ctx.iconBtn("sort") { sortDialog() })
+                bar.addView(ctx.iconBtn(if (grid) "list" else "grid") { toggleGrid(it as ImageView) })
+            }
+            is Mode.TrashBin -> bar.addView(ctx.iconBtn("more") { v ->
+                PopMenu.show(v, listOf(
+                    PopMenu.Item("selall", L.t("Seleccionar todo", "Select all")) { selectAll() },
+                    PopMenu.Item("trash", L.t("Vaciar papelera", "Empty trash"), Pal.danger) { emptyTrash() },
+                ))
+            })
+            is Mode.Search -> {}
+        }
+        title.text = when (mode) {
+            is Mode.Category -> mode.cat.title
+            is Mode.Search -> L.t("Buscar", "Search")
+            is Mode.TrashBin -> L.t("Papelera", "Trash")
+            else -> ""
+        }
+        if (isTrash) sub.text = L.t("Lo borrado se queda aquí ${Trash.DAYS} días", "Deleted items stay here for ${Trash.DAYS} days")
+
+        selBarTop.addView(ctx.iconBtn("close") { exitSelection() })
+        selBarTop.addView(selCount, lp(0, WRAP, 1f).m(l = 6.dp))
+        selBarTop.addView(ctx.iconBtn("selall") { if (adapter.selected.size == adapter.items.size) exitSelection() else selectAll() })
+    }
+
+    private fun buildSearch() {
+        val box = ctx.hbox().apply { background = round(Pal.card, 18f); setPadding(14.dp, 0, 8.dp, 0) }
+        box.addView(ImageView(ctx).apply { setImageDrawable(Ic("search", Pal.sub)) }, lp(20.dp, 20.dp))
+        val et = ctx.inputField("", L.t("Nombre del archivo", "File name")).apply {
+            background = null; setPadding(12.dp, 15.dp, 8.dp, 15.dp); imeOptions = EditorInfo.IME_ACTION_SEARCH
+        }
+        box.addView(et, lp(0, WRAP, 1f))
+        val spin = ProgressBar(ctx).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Pal.accent); visibility = View.INVISIBLE }
+        box.addView(spin, lp(22.dp, 22.dp).m(r = 6.dp))
+        main.addView(box, lp(MATCH, WRAP).m(14.dp, 0, 14.dp, 8.dp))
+        searchField = et; searchSpin = spin
+        val run = Runnable { search(et.text.toString().trim()) }
+        et.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) { et.removeCallbacks(run); et.postDelayed(run, 350) }
+        })
+        et.postDelayed({
+            et.requestFocus()
+            (ctx.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(et, 0)
+        }, 300)
+    }
+
+    private fun toggleGrid(btn: ImageView) {
+        grid = !grid
+        btn.setImageDrawable(Ic(if (grid) "list" else "grid", Pal.text))
+        btn.animate().rotationBy(180f).setDuration(300).start()
+        applyLayout()
+        rv.scheduleLayoutAnimation()
+    }
+
+    private fun applyLayout() {
+        adapter.grid = grid
+        val w = ctx.resources.displayMetrics.widthPixels / ctx.resources.displayMetrics.density
+        rv.layoutManager = if (grid) GridLayoutManager(ctx, maxOf(3, (w / 118).toInt())) else LinearLayoutManager(ctx)
+        adapter.notifyDataSetChanged()
+    }
+
+    // ---------- Cargar ----------
+    private fun sorted(l: List<FItem>): List<FItem> {
+        val cmp: Comparator<FItem> = when (sortBy) {
+            1 -> compareBy { it.modified }
+            2 -> compareBy { if (it.isDir) it.count.toLong() else it.size }
+            3 -> compareBy<FItem> { extOf(it.name) }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+            else -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+        }
+        return l.sortedWith(compareBy<FItem> { !it.isDir }.then(if (sortDesc) cmp.reversed() else cmp))
+    }
+
+    private fun saveScroll() {
+        val d = dir ?: return
+        val lm = rv.layoutManager as? LinearLayoutManager ?: return
+        val pos = lm.findFirstVisibleItemPosition()
+        val top = rv.getChildAt(0)?.top ?: 0
+        scrollMemory[d.absolutePath] = pos to top
+    }
+
+    private fun showLoadingSoon(g: Int) {
+        rv.postDelayed({ if (g == gen && loading.visibility != View.VISIBLE && adapter.items.isEmpty()) loading.visibility = View.VISIBLE }, 250)
+    }
+
+    /** dirAnim: 1 = entrar, -1 = salir, 0 = solo refrescar */
+    fun loadFolder(d: File, dirAnim: Int) {
+        val g = ++gen
+        showLoadingSoon(g)
+        Ops.io.execute {
+            val raw = d.listFiles() ?: emptyArray()
+            val list = raw.filter { Prefs.hidden || !it.name.startsWith(".") }.map { f ->
+                FItem(f).also { if (it.isDir) it.count = f.list()?.let { arr -> if (Prefs.hidden) arr.size else arr.count { n -> !n.startsWith(".") } } ?: 0 }
+            }
+            val s = sorted(list)
+            Ops.main.post {
+                if (g != gen) return@post
+                loading.visibility = View.GONE
+                dir = d
+                adapter.setItems(s)
+                title.text = if (d.absolutePath == Storage.rootOf(d, ctx).absolutePath) Storage.label(d, ctx) else d.name
+                sub.text = fmtItems(s.size)
+                updateCrumbs()
+                if (s.isEmpty()) showEmpty("folder", L.t("Esta carpeta está vacía", "This folder is empty")) else hideEmpty()
+                when (dirAnim) {
+                    1 -> { rv.scrollToPosition(0); rv.scheduleLayoutAnimation() }
+                    -1 -> {
+                        scrollMemory[d.absolutePath]?.let { (p, t) -> (rv.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(p, t) }
+                        rv.translationX = (-30f).dp; rv.alpha = 0.3f
+                        rv.animate().translationX(0f).alpha(1f).setDuration(260).setInterpolator(DecelerateInterpolator(2f)).start()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadCategory(first: Boolean) {
+        val cat = (mode as Mode.Category).cat
+        val g = ++gen
+        showLoadingSoon(g)
+        Ops.io.execute {
+            val l = sorted(Cats.query(ctx, cat).filter { it.file.exists() })
+            Ops.main.post {
+                if (g != gen) return@post
+                loading.visibility = View.GONE
+                adapter.setItems(l)
+                sub.text = fmtItems(l.size) + "  ·  " + fmtSize(l.sumOf { it.size })
+                if (l.isEmpty()) showEmpty(cat.icon, L.t("No hay archivos aquí", "No files here")) else hideEmpty()
+                if (first) rv.scheduleLayoutAnimation()
+            }
+        }
+    }
+
+    private fun loadTrash(first: Boolean) {
+        val g = ++gen
+        Ops.io.execute {
+            val l = Trash.load().sortedByDescending { it.time }.map { FItem(it.file, it.name, it.isDir, it.size, it.time, extra = it) }
+            Ops.main.post {
+                if (g != gen) return@post
+                adapter.setItems(l)
+                if (l.isEmpty()) showEmpty("trash", L.t("La papelera está vacía", "Trash is empty")) else hideEmpty()
+                if (first) rv.scheduleLayoutAnimation()
+            }
+        }
+    }
+
+    private fun search(q: String) {
+        val g = ++gen
+        adapter.setItems(emptyList())
+        if (q.isEmpty()) { searchSpin?.visibility = View.INVISIBLE; showEmpty("search", L.t("Escribe para buscar en todo el teléfono", "Type to search your whole phone")); return }
+        hideEmpty()
+        searchSpin?.visibility = View.VISIBLE
+        val roots = listOf(Storage.root) + Storage.others(ctx)
+        val qq = q.lowercase()
+        Ops.io.execute {
+            val batch = ArrayList<FItem>()
+            var last = System.currentTimeMillis()
+            var total = 0
+            val trash = Trash.dir.absolutePath
+            fun flush() {
+                if (batch.isEmpty()) return
+                val copy = ArrayList(batch); batch.clear()
+                Ops.main.post {
+                    if (g != gen) return@post
+                    val start = adapter.items.size
+                    adapter.items.addAll(copy); adapter.notifyItemRangeInserted(start, copy.size)
+                    sub.text = fmtItems(adapter.items.size)
+                }
+            }
+            val stack = ArrayDeque<File>(); stack.addAll(roots)
+            while (stack.isNotEmpty() && g == gen && total < 3000) {
+                val d = stack.removeLast()
+                val p = d.absolutePath
+                if (p.endsWith("/Android/data") || p.endsWith("/Android/obb") || p == trash) continue
+                for (f in d.listFiles() ?: continue) {
+                    if (!Prefs.hidden && f.name.startsWith(".")) continue
+                    val isDir = f.isDirectory
+                    if (isDir) stack.add(f)
+                    if (f.name.lowercase().contains(qq)) { batch.add(FItem(f, isDir = isDir)); total++ }
+                }
+                if (System.currentTimeMillis() - last > 150) { flush(); last = System.currentTimeMillis() }
+            }
+            flush()
+            Ops.main.post {
+                if (g != gen) return@post
+                searchSpin?.visibility = View.INVISIBLE
+                sub.text = fmtItems(adapter.items.size)
+                if (adapter.items.isEmpty()) showEmpty("search", L.t("Sin resultados para \"$q\"", "No results for \"$q\""))
+            }
+        }
+    }
+
+    private fun refresh() {
+        when (mode) {
+            is Mode.Folder -> dir?.let { saveScroll(); loadFolder(it, 0) }
+            is Mode.Category -> loadCategory(false)
+            is Mode.TrashBin -> loadTrash(false)
+            is Mode.Search -> searchField?.let { search(it.text.toString().trim()) }
+        }
+    }
+
+    override fun resume() {
+        updatePasteBar()
+        if (mode !is Mode.Search) refresh()
+    }
+
+    private fun showEmpty(icon: String, text: String) {
+        emptyIcon.setImageDrawable(Ic(icon, Pal.sub, 1.4f)); emptyText.text = text
+        if (empty.visibility != View.VISIBLE) { empty.visibility = View.VISIBLE; empty.popIn(0, 16f) }
+    }
+    private fun hideEmpty() { empty.visibility = View.GONE }
+
+    private fun updateCrumbs() {
+        val d = dir ?: return
+        crumbs.removeAllViews()
+        val root = Storage.rootOf(d, ctx)
+        val parts = ArrayList<File>()
+        var f: File? = d
+        while (f != null && f.absolutePath.length >= root.absolutePath.length) { parts.add(0, f); if (f.absolutePath == root.absolutePath) break; f = f.parentFile }
+        parts.forEachIndexed { i, p ->
+            val last = i == parts.size - 1
+            if (i > 0) crumbs.addView(ImageView(ctx).apply { setImageDrawable(Ic("chev", Pal.sub)) }, lp(14.dp, 14.dp))
+            val t = ctx.label(if (i == 0) Storage.label(p, ctx) else p.name, 13.5f, if (last) Pal.accent else Pal.sub, last).apply {
+                setPadding(8.dp, 8.dp, 8.dp, 8.dp); background = ripple(if (last) round(Pal.accentSoft, 12f) else null, 12f)
+                setOnClickListener { if (!last) { loadFolder(p, -1) } }
+            }
+            crumbs.addView(t)
+        }
+        crumbScroll.post { crumbScroll.fullScroll(View.FOCUS_RIGHT) }
+    }
+
+    // ---------- Tocar ----------
+    private fun click(it: FItem, p: Int) {
+        if (adapter.selecting || isTrash) { toggle(it, p); return }
+        if (it.isDir) {
+            if (isFolder) { saveScroll(); loadFolder(it.file, 1) }
+            else a.push(FilesScreen(a, Mode.Folder(it.file)))
+            return
+        }
+        openFile(it)
+    }
+
+    private fun openFile(it: FItem) {
+        when (it.kind) {
+            Kind.IMAGE, Kind.VIDEO, Kind.AUDIO, Kind.PDF, Kind.TEXT -> ViewerActivity.open(a, it.file)
+            Kind.ZIP -> if (extOf(it.name) == "zip") Dlg(ctx).title(it.name).message(fmtSize(it.size))
+                .option("extract", L.t("Extraer aquí", "Extract here")) { extract(it.file) }
+                .option("open", L.t("Abrir con otra app", "Open with another app")) { Open.with(a, it.file, true) }
+                .show() else Open.with(a, it.file, true)
+            else -> Open.with(a, it.file)
+        }
+    }
+
+    private fun longClick(it: FItem, p: Int) {
+        rv.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        if (!adapter.selecting) startSelection()
+        toggle(it, p)
+    }
+
+    private fun toggle(it: FItem, p: Int) {
+        if (!adapter.selecting) startSelection()
+        if (!adapter.selected.remove(it.path)) adapter.selected.add(it.path)
+        adapter.notifyItemChanged(p, "sel")
+        if (adapter.selected.isEmpty()) exitSelection() else updateSel()
+    }
+
+    private fun selectAll() {
+        if (!adapter.selecting) startSelection()
+        adapter.items.forEach { adapter.selected.add(it.path) }
+        adapter.notifyItemRangeChanged(0, adapter.items.size, "sel")
+        updateSel()
+    }
+
+    private fun startSelection() {
+        adapter.selecting = true
+        adapter.notifyItemRangeChanged(0, adapter.items.size, "sel")
+        bar.visibility = View.GONE
+        selBarTop.visibility = View.VISIBLE; selBarTop.popIn(0, -10f)
+        selBar.visibility = View.VISIBLE
+        selBar.translationY = 120f.dp
+        selBar.animate().translationY(0f).setDuration(320).setInterpolator(OvershootInterpolator(1.2f)).start()
+        fab.animate().scaleX(0f).scaleY(0f).setDuration(180).start()
+        pasteBar.visibility = View.GONE
+    }
+
+    fun exitSelection() {
+        adapter.selecting = false
+        adapter.selected.clear()
+        adapter.notifyItemRangeChanged(0, adapter.items.size, "sel")
+        selBarTop.visibility = View.GONE
+        bar.visibility = View.VISIBLE
+        selBar.animate().translationY(140f.dp).setDuration(220).withEndAction { selBar.visibility = View.GONE }.start()
+        if (isFolder) fab.animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(OvershootInterpolator(2f)).start()
+        updatePasteBar()
+    }
+
+    private fun updateSel() {
+        val n = adapter.selected.size
+        selCount.text = if (L.es) "$n seleccionado" + (if (n == 1) "" else "s") else "$n selected"
+        renameBtn?.alpha = if (n == 1) 1f else 0.35f
+    }
+
+    override fun back(): Boolean {
+        if (adapter.selecting) { exitSelection(); return true }
+        if (mode is Mode.Folder) {
+            val d = dir ?: return false
+            if (d.absolutePath != mode.start.absolutePath && d.absolutePath != Storage.rootOf(d, ctx).absolutePath) {
+                d.parentFile?.let { loadFolder(it, -1); return true }
+            }
+        }
+        return false
+    }
+
+    // ---------- Barra de acciones ----------
+
+    private fun selAction(icon: String, text: String, color: Int = Pal.text, act: () -> Unit): View {
+        val v = ctx.vbox().apply {
+            gravity = Gravity.CENTER; setPadding(2.dp, 8.dp, 2.dp, 8.dp); background = ripple(null, 18f)
+            setOnClickListener { act() }
+        }
+        v.addView(ImageView(ctx).apply { setImageDrawable(Ic(icon, color)) }, lp(22.dp, 22.dp))
+        v.addView(ctx.label(text, 11.5f, color, lines = 1).apply { gravity = Gravity.CENTER }, lp(WRAP, WRAP).m(t = 5.dp))
+        v.press(0.9f)
+        selBar.addView(v, lp(0, WRAP, 1f))
+        return v
+    }
+
+    private fun buildSelBar() {
+        if (isTrash) {
+            selAction("restore", L.t("Restaurar", "Restore")) { restoreSel() }
+            selAction("trash", L.t("Borrar para siempre", "Delete forever"), Pal.danger) { deleteForeverSel() }
+            return
+        }
+        selAction("copy", L.t("Copiar", "Copy")) { toClip(false) }
+        selAction("move", L.t("Mover", "Move")) { toClip(true) }
+        renameBtn = selAction("edit", L.t("Renombrar", "Rename")) { rename() }
+        selAction("trash", L.t("Borrar", "Delete"), Pal.danger) { delete() }
+        selActionV("more", L.t("Más", "More")) { v -> moreSel(v) }
+    }
+
+    private fun selActionV(icon: String, text: String, act: (View) -> Unit): View {
+        lateinit var v: View
+        v = selAction(icon, text, Pal.text) { act(v) }
+        return v
+    }
+
+    private fun moreSel(anchor: View) {
+        val sel = adapter.selectedItems()
+        val items = ArrayList<PopMenu.Item>()
+        items.add(PopMenu.Item("zip", L.t("Comprimir (ZIP)", "Compress (ZIP)")) { zip() })
+        items.add(PopMenu.Item("share", L.t("Compartir", "Share")) { Open.share(a, sel.map { it.file }) })
+        if (sel.size == 1 && !sel[0].isDir) items.add(PopMenu.Item("open", L.t("Abrir con...", "Open with...")) { Open.with(a, sel[0].file, true) })
+        if (sel.size == 1 && extOf(sel[0].name) == "zip") items.add(PopMenu.Item("extract", L.t("Extraer aquí", "Extract here")) { exitSelection(); extract(sel[0].file) })
+        if (!isFolder && sel.size == 1) items.add(PopMenu.Item("folder", L.t("Ir a la carpeta", "Go to folder")) {
+            exitSelection(); sel[0].file.parentFile?.let { a.push(FilesScreen(a, Mode.Folder(it))) }
+        })
+        items.add(PopMenu.Item("info", L.t("Detalles", "Details")) { details(sel) })
+        PopMenu.show(anchor, items)
+    }
+
+    // ---------- Acciones ----------
+    private fun files() = adapter.selectedItems().map { it.file }
+
+    private fun toClip(cut: Boolean) {
+        val f = files()
+        if (f.isEmpty()) return
+        a.clip = f; a.clipCut = cut
+        exitSelection()
+        if (!isFolder) a.push(FilesScreen(a, Mode.Folder(Storage.root)))
+        else Snack.show(view, L.t("Abre la carpeta de destino y toca \"Pegar aquí\"", "Open the destination folder and tap \"Paste here\""))
+    }
+
+    private fun updatePasteBar() {
+        val c = a.clip
+        if (!isFolder || c == null || adapter.selecting) {
+            if (pasteBar.visibility == View.VISIBLE) pasteBar.animate().translationY(140f.dp).setDuration(200).withEndAction { pasteBar.visibility = View.GONE }.start()
+            if (isFolder && !adapter.selecting) fab.animate().scaleX(1f).scaleY(1f).setDuration(250).start()
+            return
+        }
+        pasteText.text = (if (a.clipCut) L.t("Mover ", "Move ") else L.t("Copiar ", "Copy ")) + fmtItems(c.size).lowercase()
+        if (pasteBar.visibility != View.VISIBLE) {
+            pasteBar.visibility = View.VISIBLE; pasteBar.translationY = 140f.dp
+            pasteBar.animate().translationY(0f).setDuration(320).setInterpolator(OvershootInterpolator(1.2f)).start()
+        }
+        fab.animate().scaleX(0f).scaleY(0f).setDuration(150).start()
+    }
+
+    private fun paste() {
+        val src = a.clip ?: return
+        val d = dir ?: return
+        val cut = a.clipCut
+        var result: List<File> = emptyList()
+        var old: List<File> = emptyList()
+        Ops.run(a, if (cut) L.t("Moviendo", "Moving") else L.t("Copiando", "Copying"), { job ->
+            if (cut) old = Ops.filePaths(src)
+            result = if (cut) Ops.move(src, d, job) else Ops.copy(src, d, job)
+        }) { err ->
+            a.clip = null
+            if (old.isNotEmpty()) Ops.scan(ctx, old)
+            Ops.scan(ctx, result)
+            refresh(); updatePasteBar()
+            if (err == null) Snack.show(view, (if (cut) L.t("Movido: ", "Moved: ") else L.t("Copiado: ", "Copied: ")) + fmtItems(result.size).lowercase())
+            else if (err !is Cancelled) Snack.show(view, L.t("Error: ", "Error: ") + (err.message ?: ""))
+        }
+    }
+
+    private fun newFolder() {
+        val d = dir ?: return
+        a.askName(L.t("Carpeta nueva", "New folder"), L.t("Carpeta nueva", "New folder"), L.t("Crear", "Create"), false) { n ->
+            val f = File(d, n)
+            if (f.exists()) { ctx.toast(L.t("Ya existe algo con ese nombre", "Something with that name already exists")); return@askName }
+            if (f.mkdirs()) refresh() else ctx.toast(L.t("No se pudo crear la carpeta", "Couldn't create the folder"))
+        }
+    }
+
+    private fun rename() {
+        val sel = adapter.selectedItems()
+        if (sel.size != 1) { ctx.toast(L.t("Elige solo un elemento para renombrar", "Pick just one item to rename")); return }
+        val it = sel[0]
+        a.askName(L.t("Renombrar", "Rename"), it.name, L.t("Guardar", "Save"), !it.isDir) { n ->
+            if (n == it.name) return@askName
+            val nf = File(it.file.parentFile, n)
+            if (nf.exists() && !nf.absolutePath.equals(it.file.absolutePath, true)) { ctx.toast(L.t("Ya existe algo con ese nombre", "Something with that name already exists")); return@askName }
+            val old = Ops.filePaths(listOf(it.file))
+            if (it.file.renameTo(nf)) {
+                Ops.scan(ctx, old); Ops.scan(ctx, listOf(nf))
+                exitSelection(); refresh()
+            } else ctx.toast(L.t("No se pudo renombrar", "Couldn't rename"))
+        }
+    }
+
+    private fun delete() {
+        val f = files()
+        if (f.isEmpty()) return
+        val forever = ctx.checkRow(L.t("Borrar para siempre (no se puede recuperar)", "Delete forever (can't be undone)"), false)
+        Dlg(ctx).title(L.t("¿Borrar ${fmtItems(f.size).lowercase()}?", "Delete ${fmtItems(f.size)}?"))
+            .message(L.t("Se moverá a la papelera. Puedes recuperarlo durante ${Trash.DAYS} días.", "It will go to the trash. You can restore it for ${Trash.DAYS} days."))
+            .add(forever, lp(MATCH, WRAP).m(t = 6.dp))
+            .btn(L.t("Cancelar", "Cancel"), Pal.sub)
+            .btn(L.t("Borrar", "Delete"), Pal.danger) { doDelete(f, forever.isChecked) }
+            .show()
+    }
+
+    private fun doDelete(f: List<File>, forever: Boolean) {
+        var entries: List<Trash.Entry> = emptyList()
+        var old: List<File> = emptyList()
+        Ops.run(a, L.t("Borrando", "Deleting"), { job ->
+            old = Ops.filePaths(f)
+            if (forever) Ops.deleteForever(f, job) else entries = Trash.put(f, job)
+        }) { err ->
+            Ops.scan(ctx, old)
+            exitSelection(); removeLocal(f); refresh()
+            if (err != null && err !is Cancelled) { Snack.show(view, L.t("Error: ", "Error: ") + (err.message ?: "")); return@run }
+            if (forever) Snack.show(view, L.t("Borrado para siempre", "Deleted forever"))
+            else Snack.show(view, L.t("Movido a la papelera", "Moved to trash"), L.t("Deshacer", "Undo")) {
+                var back: List<File> = emptyList()
+                Ops.run(a, L.t("Restaurando", "Restoring"), { job -> back = Trash.restore(entries, job) }) { Ops.scan(ctx, back); refresh() }
+            }
+        }
+    }
+
+    private fun removeLocal(f: List<File>) {
+        val paths = f.map { it.absolutePath }.toSet()
+        val keep = adapter.items.filter { it.path !in paths }
+        if (keep.size != adapter.items.size) adapter.setItems(keep)
+    }
+
+    private fun zip() {
+        val sel = adapter.selectedItems()
+        if (sel.isEmpty()) return
+        val start = (if (sel.size == 1) sel[0].name.substringBeforeLast('.').ifEmpty { sel[0].name } else L.t("Archivo", "Archive")) + ".zip"
+        a.askName(L.t("Comprimir en ZIP", "Compress to ZIP"), start, L.t("Comprimir", "Compress")) { n0 ->
+            val n = if (n0.lowercase().endsWith(".zip")) n0 else "$n0.zip"
+            val parent = (if (isFolder) dir else sel[0].file.parentFile) ?: return@askName
+            val dest = Ops.unique(parent, n)
+            val src = sel.map { it.file }
+            exitSelection()
+            Ops.run(a, L.t("Comprimiendo", "Compressing"), { job -> Ops.zip(src, dest, job) }) { err ->
+                Ops.scan(ctx, listOf(dest)); refresh()
+                if (err == null) Snack.show(view, L.t("Creado: ", "Created: ") + dest.name)
+                else if (err !is Cancelled) Snack.show(view, L.t("Error: ", "Error: ") + (err.message ?: ""))
+            }
+        }
+    }
+
+    private fun extract(z: File) {
+        var out: File? = null
+        val parent = z.parentFile ?: return
+        Ops.run(a, L.t("Extrayendo", "Extracting"), { job -> out = Ops.unzip(z, parent, job) }) { err ->
+            out?.let { Ops.scan(ctx, listOf(it)) }
+            refresh()
+            if (err != null) {
+                if (err !is Cancelled) Snack.show(view, L.t("No se pudo extraer: ", "Couldn't extract: ") + (err.message ?: ""))
+                return@run
+            }
+            val o = out ?: return@run
+            Snack.show(view, L.t("Extraído en ", "Extracted to ") + o.name, L.t("Abrir", "Open")) {
+                if (isFolder) { saveScroll(); loadFolder(o, 1) } else a.push(FilesScreen(a, Mode.Folder(o)))
+            }
+        }
+    }
+
+    private fun details(sel: List<FItem>) {
+        val col = ctx.vbox()
+        fun row(k: String, v: String): TextView {
+            col.addView(ctx.label(k, 12.5f, Pal.sub), lp(MATCH, WRAP).m(t = 10.dp))
+            val t = ctx.label(v, 15f, Pal.text).apply { setTextIsSelectable(true) }
+            col.addView(t, lp(MATCH, WRAP).m(t = 3.dp)); return t
+        }
+        val needCalc = sel.size > 1 || sel[0].isDir
+        val sizeT: TextView
+        if (sel.size == 1) {
+            val it = sel[0]
+            row(L.t("Nombre", "Name"), it.name)
+            row(L.t("Ubicación", "Location"), if (isTrash) (it.extra as Trash.Entry).orig else it.file.parent ?: "")
+            sizeT = row(L.t("Tamaño", "Size"), if (needCalc) L.t("Calculando...", "Calculating...") else "${fmtSize(it.size)}  (${"%,d".format(it.size)} bytes)")
+            row(L.t("Modificado", "Modified"), fmtDate(it.modified))
+            if (!it.isDir) row(L.t("Tipo", "Type"), mimeOf(it.name))
+        } else {
+            row(L.t("Seleccionados", "Selected"), fmtItems(sel.size))
+            sizeT = row(L.t("Tamaño total", "Total size"), L.t("Calculando...", "Calculating..."))
+        }
+        val contT = if (sel.size == 1 && sel[0].isDir) row(L.t("Contenido", "Contents"), "...") else null
+        Dlg(ctx).title(L.t("Detalles", "Details")).scrollable(col).btn(L.t("Cerrar", "Close")).show()
+        if (needCalc) Ops.io.execute {
+            val s = sel.sumOf { Ops.sizeOf(it.file) }
+            val c = if (contT != null) Ops.countOf(sel[0].file) else null
+            Ops.main.post {
+                sizeT.text = "${fmtSize(s)}  (${"%,d".format(s)} bytes)"
+                if (c != null) contT?.text = L.t("${c.first} archivos, ${c.second} carpetas", "${c.first} files, ${c.second} folders")
+            }
+        }
+    }
+
+    private fun sortDialog() {
+        val d = Dlg(ctx).title(L.t("Ordenar por", "Sort by"))
+        val names = listOf(L.t("Nombre", "Name"), L.t("Fecha", "Date"), L.t("Tamaño", "Size"), L.t("Tipo", "Type"))
+        val icons = listOf("text", "clock", "sort", "file")
+        names.forEachIndexed { i, n -> d.option(icons[i], n, selected = sortBy == i) { sortBy = i; refreshSorted() } }
+        val order = ctx.checkRow(L.t("Al revés (de mayor a menor / Z-A)", "Reverse (largest first / Z-A)"), sortDesc)
+        order.setOnCheckedChangeListener { _, c -> sortDesc = c; refreshSorted() }
+        d.add(order, lp(MATCH, WRAP).m(t = 8.dp))
+        d.btn(L.t("Listo", "Done")).show()
+    }
+
+    private fun refreshSorted() {
+        adapter.setItems(sorted(adapter.items.toList()))
+        rv.scheduleLayoutAnimation()
+    }
+
+    // ---------- Papelera ----------
+    private fun trashSub(it: FItem): String {
+        val e = it.extra as? Trash.Entry ?: return ""
+        val left = Trash.DAYS - ((System.currentTimeMillis() - e.time) / 86_400_000L).toInt()
+        return (if (it.isDir) "" else fmtSize(it.size) + "  ·  ") + L.t("se borra en $left días", "deleted in $left days")
+    }
+
+    private fun searchSub(it: FItem): String = (it.file.parent ?: "").removePrefix(Storage.root.absolutePath).ifEmpty { "/" }
+
+    private fun trashEntries() = adapter.selectedItems().mapNotNull { it.extra as? Trash.Entry }
+
+    private fun restoreSel() {
+        val e = trashEntries()
+        if (e.isEmpty()) return
+        var back: List<File> = emptyList()
+        Ops.run(a, L.t("Restaurando", "Restoring"), { job -> back = Trash.restore(e, job) }) { err ->
+            Ops.scan(ctx, back); exitSelection(); refresh()
+            if (err == null) Snack.show(view, L.t("Restaurado: ", "Restored: ") + fmtItems(back.size).lowercase())
+        }
+    }
+
+    private fun deleteForeverSel() {
+        val e = trashEntries()
+        if (e.isEmpty()) return
+        Dlg(ctx).title(L.t("¿Borrar para siempre?", "Delete forever?"))
+            .message(L.t("${fmtItems(e.size)} se borrarán y no se podrán recuperar.", "${fmtItems(e.size)} will be deleted and can't be recovered."))
+            .btn(L.t("Cancelar", "Cancel"), Pal.sub)
+            .btn(L.t("Borrar", "Delete"), Pal.danger) {
+                Ops.run(a, L.t("Borrando", "Deleting"), { job -> Trash.remove(e, job) }) { exitSelection(); refresh() }
+            }.show()
+    }
+
+    private fun emptyTrash() {
+        val all = Trash.load()
+        if (all.isEmpty()) { ctx.toast(L.t("La papelera ya está vacía", "Trash is already empty")); return }
+        Dlg(ctx).title(L.t("¿Vaciar la papelera?", "Empty trash?"))
+            .message(L.t("Se borrarán ${fmtItems(all.size).lowercase()} para siempre.", "${fmtItems(all.size)} will be deleted forever."))
+            .btn(L.t("Cancelar", "Cancel"), Pal.sub)
+            .btn(L.t("Vaciar", "Empty"), Pal.danger) {
+                Ops.run(a, L.t("Vaciando", "Emptying"), { job -> Trash.remove(all, job) }) { refresh(); Snack.show(view, L.t("Papelera vacía", "Trash emptied")) }
+            }.show()
+    }
+}
+
+@Suppress("unused")
+private fun LinearLayout.unused() {}

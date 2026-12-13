@@ -1,0 +1,471 @@
+package com.luisell.bestfiles
+
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.pdf.PdfRenderer
+import android.media.MediaPlayer
+import android.os.Build
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.util.LruCache
+import android.view.GestureDetector
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.MediaController
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.VideoView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.Executors
+import kotlin.math.abs
+
+/** Visor: fotos, videos, música, PDF y texto dentro de la app */
+class ViewerActivity : Activity() {
+    companion object {
+        fun open(a: Activity, f: File) {
+            a.startActivity(Intent(a, ViewerActivity::class.java).putExtra("path", f.absolutePath))
+            @Suppress("DEPRECATION") a.overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+        }
+    }
+
+    private lateinit var root: FrameLayout
+    private lateinit var top: View
+    private lateinit var titleT: TextView
+    private lateinit var countT: TextView
+    private var file: File = File("/")
+    private var siblings: List<File> = emptyList()
+    private var index = 0
+    private var player: MediaPlayer? = null
+    private var pdf: PdfRenderer? = null
+    private var pfd: ParcelFileDescriptor? = null
+    private val pdfExec = Executors.newSingleThreadExecutor()
+    private var uiShown = true
+    private val tick = Runnable { tickAudio() }
+    private var audioViews: AudioViews? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Prefs.init(this); L.update(); Pal.update(this)
+        file = File(intent.getStringExtra("path") ?: "/")
+        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        setContentView(root)
+        val kind = kindOf(file.name, false)
+        if (kind == Kind.IMAGE || kind == Kind.AUDIO) {
+            siblings = (file.parentFile?.listFiles() ?: emptyArray())
+                .filter { it.isFile && kindOf(it.name, false) == kind && (Prefs.hidden || !it.name.startsWith(".")) }
+                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            index = siblings.indexOfFirst { it.absolutePath == file.absolutePath }.coerceAtLeast(0)
+            if (siblings.isEmpty()) siblings = listOf(file)
+        }
+        buildTop()
+        show(kind, 0)
+    }
+
+    private fun buildTop() {
+        val bar = hbox().apply {
+            setPadding(6.dp, 8.dp, 6.dp, 8.dp)
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xB3000000.toInt(), 0x00000000))
+        }
+        bar.addView(iconBtn("back", Color.WHITE) { finish() })
+        val col = vbox()
+        titleT = label("", 16f, Color.WHITE, true, 1)
+        countT = label("", 12f, 0xCCFFFFFF.toInt(), lines = 1)
+        col.addView(titleT, lp(MATCH, WRAP)); col.addView(countT, lp(MATCH, WRAP).m(t = 3.dp))
+        bar.addView(col, lp(0, WRAP, 1f).m(l = 4.dp))
+        bar.addView(iconBtn("share", Color.WHITE) { Open.share(this, listOf(file)) })
+        bar.addView(iconBtn("open", Color.WHITE) { Open.with(this, file, true) })
+        bar.addView(iconBtn("info", Color.WHITE) { info() })
+        top = bar
+        root.addView(bar, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP))
+    }
+
+    private fun setTitle() {
+        titleT.text = file.name
+        countT.text = (if (siblings.size > 1) "${index + 1} / ${siblings.size}  ·  " else "") + fmtSize(file.length())
+    }
+
+    private fun clearContent() {
+        player?.release(); player = null
+        root.removeCallbacks(tick)
+        for (i in root.childCount - 1 downTo 0) if (root.getChildAt(i) != top) root.removeViewAt(i)
+    }
+
+    /** dir: 0 = primera vez, 1 = siguiente, -1 = anterior */
+    private fun show(kind: Kind, dir: Int) {
+        clearContent()
+        setTitle()
+        val v: View = when (kind) {
+            Kind.IMAGE -> imageView()
+            Kind.VIDEO -> videoView()
+            Kind.AUDIO -> audioView()
+            Kind.PDF -> pdfView()
+            else -> textView()
+        }
+        root.addView(v, 0, FrameLayout.LayoutParams(MATCH, MATCH))
+        if (dir != 0) { v.translationX = dir * 80f.dp; v.alpha = 0f; v.animate().translationX(0f).alpha(1f).setDuration(260).setInterpolator(DecelerateInterpolator(2f)).start() }
+        else { v.alpha = 0f; v.scaleX = 0.94f; v.scaleY = 0.94f; v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(280).setInterpolator(DecelerateInterpolator(2f)).start() }
+    }
+
+    private fun go(d: Int) {
+        if (siblings.size < 2) return
+        val n = index + d
+        if (n < 0 || n >= siblings.size) return
+        index = n; file = siblings[n]
+        show(kindOf(file.name, false), d)
+    }
+
+    private fun toggleUi() {
+        uiShown = !uiShown
+        top.animate().alpha(if (uiShown) 1f else 0f).translationY(if (uiShown) 0f else (-20f).dp).setDuration(200).start()
+    }
+
+    // ---------- Foto ----------
+    private fun imageView(): View {
+        val z = ZoomImageView(this)
+        z.onTap = { toggleUi() }
+        z.onSwipe = { d -> go(d) }
+        val spin = ProgressBar(this).apply { indeterminateTintList = ColorStateList.valueOf(Color.WHITE) }
+        val box = FrameLayout(this)
+        box.addView(z, FrameLayout.LayoutParams(MATCH, MATCH))
+        box.addView(spin, FrameLayout.LayoutParams(36.dp, 36.dp, Gravity.CENTER))
+        val f = file
+        Ops.io.execute {
+            val dm = resources.displayMetrics
+            var d: Drawable? = null
+            var b: Bitmap? = null
+            try {
+                if (Build.VERSION.SDK_INT >= 28 && (extOf(f.name) == "gif" || extOf(f.name) == "webp")) {
+                    d = android.graphics.ImageDecoder.decodeDrawable(android.graphics.ImageDecoder.createSource(f))
+                } else b = Thumbs.decodeSampled(f, minOf(dm.widthPixels * 2, 4096), minOf(dm.heightPixels * 2, 4096))
+            } catch (_: Throwable) {}
+            Ops.main.post {
+                if (f != file) return@post
+                spin.visibility = View.GONE
+                when {
+                    d != null -> { z.setImageDrawable(d); (d as? android.graphics.drawable.Animatable)?.start() }
+                    b != null -> z.setImageBitmap(b)
+                    else -> box.addView(label(L.t("No se pudo abrir la imagen", "Couldn't open the image"), 15f, Color.WHITE), FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+                }
+            }
+        }
+        return box
+    }
+
+    // ---------- Video ----------
+    private fun videoView(): View {
+        val box = FrameLayout(this)
+        val vv = VideoView(this)
+        box.addView(vv, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER))
+        val mc = MediaController(this)
+        mc.setAnchorView(vv)
+        vv.setMediaController(mc)
+        vv.setVideoPath(file.absolutePath)
+        vv.setOnPreparedListener { vv.start(); mc.show(2500) }
+        vv.setOnErrorListener { _, _, _ ->
+            box.addView(label(L.t("Este video no se puede reproducir aquí", "This video can't be played here"), 15f, Color.WHITE), FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+            true
+        }
+        box.setOnClickListener { toggleUi(); if (mc.isShowing) mc.hide() else mc.show(3000) }
+        return box
+    }
+
+    // ---------- Música ----------
+    private class AudioViews(val disc: View, val seek: SeekBar, val cur: TextView, val dur: TextView, val play: ImageView, val spin: ObjectAnimator)
+
+    private fun audioView(): View {
+        val col = vbox().apply { gravity = Gravity.CENTER; setPadding(30.dp, 80.dp, 30.dp, 40.dp) }
+        col.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF2A1F4D.toInt(), 0xFF0B0B12.toInt()))
+        val disc = FrameLayout(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF9B5CF6.toInt(), 0xFF3D7BFF.toInt())).apply { shape = GradientDrawable.OVAL }
+            elevation = 16f.dp
+        }
+        val art = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; outlineProvider = RoundOutline(130f.dp) }
+        val note = ImageView(this).apply { setImageDrawable(Ic("audio", Color.WHITE, 1.4f)) }
+        disc.addView(note, FrameLayout.LayoutParams(90.dp, 90.dp, Gravity.CENTER))
+        disc.addView(art, FrameLayout.LayoutParams(MATCH, MATCH))
+        disc.addView(View(this).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF0B0B12.toInt()); setStroke(3.dp, 0x55FFFFFF) } }, FrameLayout.LayoutParams(34.dp, 34.dp, Gravity.CENTER))
+        col.addView(disc, lp(250.dp, 250.dp))
+        Thumbs.load(art, file, Kind.AUDIO, 600) { note.visibility = View.INVISIBLE }
+        col.addView(label(file.name.substringBeforeLast('.'), 19f, Color.WHITE, true, 2).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP).m(t = 34.dp))
+        val seek = SeekBar(this).apply {
+            progressTintList = ColorStateList.valueOf(0xFFB794FF.toInt()); thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            progressBackgroundTintList = ColorStateList.valueOf(0x55FFFFFF)
+        }
+        col.addView(seek, lp(MATCH, WRAP).m(t = 28.dp))
+        val times = hbox()
+        val cur = label("0:00", 12f, 0xCCFFFFFF.toInt()); val dur = label("0:00", 12f, 0xCCFFFFFF.toInt())
+        times.addView(cur, lp(0, WRAP, 1f)); times.addView(dur)
+        col.addView(times, lp(MATCH, WRAP).m(l = 16.dp, r = 16.dp, t = 4.dp))
+        val ctrl = hbox().apply { gravity = Gravity.CENTER }
+        ctrl.addView(iconBtn("prev", Color.WHITE, 56, 14) { go(-1) })
+        val play = ImageView(this).apply {
+            setImageDrawable(Ic("pause", 0xFF1B1530.toInt())); setPadding(22.dp, 22.dp, 22.dp, 22.dp)
+            background = ripple(round(Color.WHITE, 40f), 40f)
+            setOnClickListener { togglePlay() }
+        }.press(0.88f)
+        ctrl.addView(play, lp(76.dp, 76.dp).m(l = 22.dp, r = 22.dp))
+        ctrl.addView(iconBtn("next", Color.WHITE, 56, 14) { go(1) })
+        col.addView(ctrl, lp(MATCH, WRAP).m(t = 20.dp))
+
+        val spin = ObjectAnimator.ofFloat(disc, "rotation", 0f, 360f).apply { duration = 14000; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator() }
+        audioViews = AudioViews(disc, seek, cur, dur, play, spin)
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) { if (fromUser) { player?.seekTo(p); cur.text = mmss(p) } }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        try {
+            val mp = MediaPlayer()
+            mp.setDataSource(file.absolutePath)
+            mp.setOnPreparedListener { p ->
+                seek.max = p.duration; dur.text = mmss(p.duration); p.start(); spin.start(); tickAudio()
+            }
+            mp.setOnCompletionListener { if (index < siblings.size - 1) go(1) else { setPlayIcon(false); spin.pause() } }
+            mp.prepareAsync()
+            player = mp
+        } catch (_: Exception) {}
+        return col
+    }
+
+    private fun togglePlay() {
+        val p = player ?: return
+        val av = audioViews ?: return
+        if (p.isPlaying) { p.pause(); av.spin.pause(); setPlayIcon(false) }
+        else { p.start(); if (av.spin.isStarted) av.spin.resume() else av.spin.start(); setPlayIcon(true); tickAudio() }
+        av.play.animate().scaleX(1.12f).scaleY(1.12f).setDuration(90).withEndAction { av.play.animate().scaleX(1f).scaleY(1f).setDuration(160).start() }.start()
+    }
+
+    private fun setPlayIcon(playing: Boolean) { audioViews?.play?.setImageDrawable(Ic(if (playing) "pause" else "play", 0xFF1B1530.toInt())) }
+
+    private fun tickAudio() {
+        val p = player ?: return
+        val av = audioViews ?: return
+        try { av.seek.progress = p.currentPosition; av.cur.text = mmss(p.currentPosition) } catch (_: Exception) {}
+        root.removeCallbacks(tick)
+        root.postDelayed(tick, 400)
+    }
+
+    private fun mmss(ms: Int): String { val s = ms / 1000; return if (s >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) else String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60) }
+
+    // ---------- PDF ----------
+    private fun pdfView(): View {
+        val box = FrameLayout(this).apply { setBackgroundColor(0xFF2B2F36.toInt()) }
+        val r = try {
+            pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            PdfRenderer(pfd!!)
+        } catch (_: Exception) { null }
+        pdf = r
+        if (r == null) {
+            box.addView(label(L.t("No se pudo abrir este PDF (puede tener contraseña)", "Couldn't open this PDF (it may be password protected)"), 15f, Color.WHITE).apply { gravity = Gravity.CENTER; setPadding(30.dp, 0, 30.dp, 0) }, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER))
+            return box
+        }
+        val n = r.pageCount
+        val w = resources.displayMetrics.widthPixels - 16.dp
+        val cache = object : LruCache<Int, Bitmap>((Runtime.getRuntime().maxMemory() / 1024 / 5).toInt()) { override fun sizeOf(k: Int, v: Bitmap) = v.byteCount / 1024 }
+        val ratios = FloatArray(n)
+        synchronized(r) { for (i in 0 until n) r.openPage(i).use { ratios[i] = it.height.toFloat() / it.width } }
+        val pageT = label("1 / $n", 13f, Color.WHITE, true).apply { background = round(0x99000000.toInt(), 14f); setPadding(14.dp, 7.dp, 14.dp, 7.dp) }
+        val rv = RecyclerView(this)
+        rv.layoutManager = LinearLayoutManager(this)
+        rv.clipToPadding = false
+        rv.setPadding(8.dp, 70.dp, 8.dp, 40.dp)
+        rv.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+            override fun getItemCount() = n
+            override fun onCreateViewHolder(p: ViewGroup, t: Int) = object : RecyclerView.ViewHolder(ImageView(this@ViewerActivity).apply {
+                setBackgroundColor(Color.WHITE); scaleType = ImageView.ScaleType.FIT_XY
+            }) {}
+            override fun onBindViewHolder(h: RecyclerView.ViewHolder, i: Int) {
+                val iv = h.itemView as ImageView
+                iv.layoutParams = RecyclerView.LayoutParams(MATCH, (w * ratios[i]).toInt()).apply { bottomMargin = 8.dp }
+                iv.tag = i
+                val c = cache.get(i)
+                if (c != null) { iv.setImageBitmap(c); return }
+                iv.setImageDrawable(null)
+                pdfExec.execute {
+                    val bm = try {
+                        synchronized(r) {
+                            r.openPage(i).use { pg ->
+                                val b = Bitmap.createBitmap(w, (w * ratios[i]).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                                b.eraseColor(Color.WHITE); pg.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY); b
+                            }
+                        }
+                    } catch (_: Exception) { null }
+                    if (bm != null) { cache.put(i, bm); iv.post { if (iv.tag == i) { iv.setImageBitmap(bm); iv.alpha = 0f; iv.animate().alpha(1f).setDuration(150).start() } } }
+                }
+            }
+        }
+        rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(v: RecyclerView, dx: Int, dy: Int) {
+                val p = (v.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition()
+                if (p >= 0) pageT.text = "${p + 1} / $n"
+            }
+        })
+        box.addView(rv, FrameLayout.LayoutParams(MATCH, MATCH))
+        box.addView(pageT, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 18.dp })
+        return box
+    }
+
+    // ---------- Texto ----------
+    private fun textView(): View {
+        val bg = if (Pal.dark) 0xFF0F1115.toInt() else 0xFFFAFAFC.toInt()
+        val sv = ScrollView(this).apply { setBackgroundColor(bg) }
+        val tv = label("", 14f, Pal.text).apply {
+            setTextIsSelectable(true); setLineSpacing(0f, 1.25f)
+            setPadding(18.dp, 78.dp, 18.dp, 40.dp)
+            if (extOf(file.name) !in setOf("txt", "md", "srt", "csv")) typeface = Typeface.MONOSPACE
+        }
+        sv.addView(tv)
+        (top as? View)?.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xE6000000.toInt(), 0x99000000.toInt()))
+        val f = file
+        Ops.io.execute {
+            val max = 1_500_000
+            val txt = try {
+                val bytes = f.inputStream().use { s -> val b = ByteArray(minOf(f.length(), max.toLong()).toInt()); var o = 0; while (o < b.size) { val r = s.read(b, o, b.size - o); if (r < 0) break; o += r }; b }
+                String(bytes, Charsets.UTF_8) + if (f.length() > max) L.t("\n\n… (archivo muy largo, se muestra solo el principio)", "\n\n… (very long file, only the beginning is shown)") else ""
+            } catch (e: Exception) { L.t("No se pudo leer el archivo", "Couldn't read the file") }
+            Ops.main.post { tv.text = txt }
+        }
+        return sv
+    }
+
+    private fun info() {
+        val col = vbox()
+        fun row(k: String, v: String) {
+            col.addView(label(k, 12.5f, Pal.sub), lp(MATCH, WRAP).m(t = 10.dp))
+            col.addView(label(v, 15f, Pal.text).apply { setTextIsSelectable(true) }, lp(MATCH, WRAP).m(t = 3.dp))
+        }
+        row(L.t("Nombre", "Name"), file.name)
+        row(L.t("Ubicación", "Location"), file.parent ?: "")
+        row(L.t("Tamaño", "Size"), fmtSize(file.length()))
+        row(L.t("Modificado", "Modified"), fmtDate(file.lastModified()))
+        if (kindOf(file.name, false) == Kind.IMAGE) {
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(file.absolutePath, o)
+            if (o.outWidth > 0) row(L.t("Resolución", "Resolution"), "${o.outWidth} × ${o.outHeight}")
+        }
+        Dlg(this).title(L.t("Detalles", "Details")).scrollable(col).btn(L.t("Cerrar", "Close")).show()
+    }
+
+    override fun onPause() { super.onPause(); if (isFinishing) player?.pause() }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        root.removeCallbacks(tick)
+        player?.release(); player = null
+        try { pdfExec.shutdownNow(); pdf?.let { synchronized(it) { it.close() } }; pfd?.close() } catch (_: Exception) {}
+    }
+
+    override fun finish() {
+        super.finish()
+        @Suppress("DEPRECATION") overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+    }
+}
+
+/** Foto con zoom (pellizcar, doble toque) y deslizar para la siguiente */
+class ZoomImageView(c: Context) : ImageView(c) {
+    var onTap: () -> Unit = {}
+    var onSwipe: (Int) -> Unit = {}
+    private val m = Matrix()
+    private var base = 1f
+    private val vals = FloatArray(9)
+    private var anim: ValueAnimator? = null
+
+    init { scaleType = ScaleType.MATRIX }
+
+    private fun scale(): Float { m.getValues(vals); return vals[Matrix.MSCALE_X] / base }
+
+    private fun fit() {
+        val d = drawable ?: return
+        if (width == 0 || d.intrinsicWidth <= 0) return
+        val s = minOf(width.toFloat() / d.intrinsicWidth, height.toFloat() / d.intrinsicHeight)
+        base = s
+        m.reset(); m.postScale(s, s)
+        m.postTranslate((width - d.intrinsicWidth * s) / 2, (height - d.intrinsicHeight * s) / 2)
+        imageMatrix = m
+    }
+
+    override fun setImageDrawable(drawable: Drawable?) { super.setImageDrawable(drawable); post { fit() } }
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); fit() }
+
+    private fun clamp() {
+        val d = drawable ?: return
+        val r = RectF(0f, 0f, d.intrinsicWidth.toFloat(), d.intrinsicHeight.toFloat())
+        m.mapRect(r)
+        var dx = 0f; var dy = 0f
+        if (r.width() <= width) dx = (width - r.width()) / 2 - r.left else { if (r.left > 0) dx = -r.left; if (r.right < width) dx = width - r.right }
+        if (r.height() <= height) dy = (height - r.height()) / 2 - r.top else { if (r.top > 0) dy = -r.top; if (r.bottom < height) dy = height - r.bottom }
+        m.postTranslate(dx, dy)
+    }
+
+    private fun animateTo(target: Float, fx: Float, fy: Float) {
+        anim?.cancel()
+        val start = scale()
+        var last = start
+        anim = ValueAnimator.ofFloat(start, target).apply {
+            duration = 260; interpolator = DecelerateInterpolator(2f)
+            addUpdateListener {
+                val v = it.animatedValue as Float
+                m.postScale(v / last, v / last, fx, fy); last = v
+                clamp(); imageMatrix = m
+            }
+            start()
+        }
+    }
+
+    private val sgd = ScaleGestureDetector(c, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(d: ScaleGestureDetector): Boolean {
+            var f = d.scaleFactor
+            val s = scale()
+            if (s * f > 8f) f = 8f / s
+            if (s * f < 0.8f) f = 0.8f / s
+            m.postScale(f, f, d.focusX, d.focusY); clamp(); imageMatrix = m
+            return true
+        }
+        override fun onScaleEnd(d: ScaleGestureDetector) { if (scale() < 1f) animateTo(1f, width / 2f, height / 2f) }
+    })
+
+    private val gd = GestureDetector(c, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean { onTap(); return true }
+        override fun onDoubleTap(e: MotionEvent): Boolean { animateTo(if (scale() > 1.2f) 1f else 2.6f, e.x, e.y); return true }
+        override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+            if (scale() <= 1.02f) return false
+            m.postTranslate(-dx, -dy); clamp(); imageMatrix = m; return true
+        }
+        override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+            if (scale() > 1.02f || e1 == null) return false
+            val ddx = e2.x - e1.x
+            if (abs(ddx) > 80f.dp && abs(ddx) > abs(e2.y - e1.y)) { onSwipe(if (ddx < 0) 1 else -1); return true }
+            return false
+        }
+    })
+
+    @Suppress("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        sgd.onTouchEvent(e)
+        if (!sgd.isInProgress) gd.onTouchEvent(e)
+        return true
+    }
+}
