@@ -238,6 +238,7 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         val tools = Find.values().map { f ->
             val s = if (f == Find.LOCKED) lockedSub else a.label(when (f) {
                 Find.RECENT -> L.t("Lo último", "Latest"); Find.LARGE -> L.t("Libera espacio", "Free up space")
+                Find.DUPES -> L.t("Archivos repetidos", "Repeated files"); Find.EMPTY -> L.t("Para limpiar", "To clean up")
                 else -> L.t("Fotos y videos ocultos", "Hidden photos and videos") }, 11.5f, Pal.sub, lines = 2)
             sTools[f] = s
             tile(f.icon, f.color, f.title, s) { a.push(FilesScreen(a, Mode.Finder(f))) }
@@ -252,6 +253,12 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         val net = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
         net.addView(listRow("pc", 0xFF3D7BFF.toInt(), L.t("Acceso desde PC", "PC access"), a.label(L.t("Ver y pasar archivos por Wi-Fi desde el navegador", "Browse and transfer files over Wi-Fi from a browser"), 12.5f, Pal.sub)) { a.push(RemoteScreen(a)) })
         net.addView(listRow("lan", 0xFF10B981.toInt(), L.t("Red: LAN, FTP y WebDAV", "Network: LAN, FTP and WebDAV"), a.label(L.t("Abrir archivos de una PC, servidor o nube", "Open files from a PC, server or cloud"), 12.5f, Pal.sub)) { a.push(NetScreen(a)) })
+        net.addView(listRow("tv", 0xFF8B5CF6.toInt(), L.t("Conectar a la TV", "Connect to TV"), a.label(L.t("Ver fotos, videos y música en la televisión", "Show photos, videos and music on the TV"), 12.5f, Pal.sub)) {
+            Dlg(a).title(L.t("Conectar a la TV", "Connect to TV")).message(L.t("Abre una foto, un video o una canción y toca el botón de la TV arriba. También puedes seleccionar el archivo y tocar Más > Ver en la TV.\n\nLa TV debe estar encendida y en el mismo Wi-Fi.",
+                "Open a photo, video or song and tap the TV button at the top. You can also select the file and tap More > Show on TV.\n\nThe TV must be on and on the same Wi-Fi."))
+                .btn(L.t("Ver la guía", "See the guide"), Pal.sub) { a.push(GuideScreen(a, "tv")) }
+                .btn(L.t("Elegir un video", "Pick a video")) { a.push(FilesScreen(a, Mode.Category(Cat.VIDEOS))) }.show()
+        })
         net.addView(listRow("bluetooth", 0xFF0EA5E9.toInt(), "Bluetooth", a.label(L.t("Enviar archivos a otro teléfono", "Send files to another phone"), 12.5f, Pal.sub)) {
             Dlg(a).title("Bluetooth").message(L.t("Abre una carpeta, mantén presionado los archivos que quieres enviar y toca Más > Enviar por Bluetooth.",
                 "Open a folder, long-press the files you want to send and tap More > Send via Bluetooth."))

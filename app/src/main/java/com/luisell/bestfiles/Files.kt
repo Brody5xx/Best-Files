@@ -175,7 +175,16 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
                     ))
                 })
             }
-            is Mode.Finder -> bar.addView(ctx.iconBtn(if (grid) "list" else "grid") { toggleGrid(it as ImageView) })
+            is Mode.Finder -> {
+                bar.addView(ctx.iconBtn(if (grid) "list" else "grid") { toggleGrid(it as ImageView) })
+                if (mode.find == Find.DUPES || mode.find == Find.EMPTY) bar.addView(ctx.iconBtn("more") { v ->
+                    PopMenu.show(v, listOf(
+                        if (mode.find == Find.DUPES) PopMenu.Item("selall", L.t("Seleccionar las copias (deja la original)", "Select copies (keep the original)")) { selectCopies() }
+                        else PopMenu.Item("selall", L.t("Seleccionar todas", "Select all")) { selectAll() },
+                        PopMenu.Item("help", L.t("¿Cómo funciona?", "How does it work?")) { a.push(GuideScreen(a, "clean")) },
+                    ))
+                })
+            }
             is Mode.Category -> {
                 bar.addView(ctx.iconBtn("sort") { sortDialog() })
                 bar.addView(ctx.iconBtn(if (grid) "list" else "grid") { toggleGrid(it as ImageView) })
@@ -341,6 +350,8 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
                 if (l.isEmpty()) showEmpty(f.icon, when (f) {
                     Find.LARGE -> L.t("No hay archivos de más de 10 MB", "No files over 10 MB")
                     Find.HIDDEN -> L.t("No se encontró multimedia oculta", "No hidden media found")
+                    Find.DUPES -> L.t("No hay archivos repetidos", "No duplicate files")
+                    Find.EMPTY -> L.t("No hay carpetas vacías", "No empty folders")
                     Find.LOCKED -> L.t("No hay archivos cifrados.\nSelecciona archivos y toca Más > Cifrar.", "No encrypted files.\nSelect files and tap More > Encrypt.")
                     else -> L.t("No hay archivos recientes", "No recent files")
                 }) else hideEmpty()
@@ -349,7 +360,20 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
         }
     }
 
-    private fun findSub(it: FItem): String = fmtSize(it.size) + "  ·  " + searchSub(it)
+    private fun findSub(it: FItem): String = when (it.extra) {
+        is Int -> L.t("Grupo ${it.extra}", "Group ${it.extra}") + "  ·  " + fmtSize(it.size) + "  ·  " + searchSub(it)
+        else -> if (it.isDir) searchSub(it) else fmtSize(it.size) + "  ·  " + searchSub(it)
+    }
+
+    /** Duplicados: selecciona todo menos el primero (el más viejo) de cada grupo */
+    private fun selectCopies() {
+        if (!adapter.selecting) startSelection()
+        adapter.selected.clear()
+        val seen = HashSet<Any?>()
+        for (x in adapter.items) { if (!seen.add(x.extra)) adapter.selected.add(x.path) }
+        adapter.notifyItemRangeChanged(0, adapter.items.size, "sel")
+        if (adapter.selected.isEmpty()) exitSelection() else updateSel()
+    }
 
     private fun search(q: String) {
         val g = ++gen
@@ -559,6 +583,8 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
         val items = ArrayList<PopMenu.Item>()
         items.add(PopMenu.Item("zip", L.t("Comprimir (ZIP)", "Compress (ZIP)")) { zip() })
         items.add(PopMenu.Item("share", L.t("Compartir", "Share")) { Open.share(a, sel.map { it.file }) })
+        if (sel.size == 1 && sel[0].kind.let { it == Kind.IMAGE || it == Kind.VIDEO || it == Kind.AUDIO })
+            items.add(PopMenu.Item("tv", L.t("Ver en la TV", "Show on TV")) { exitSelection(); Cast.show(a, sel[0].file) })
         items.add(PopMenu.Item("bluetooth", L.t("Enviar por Bluetooth", "Send via Bluetooth")) { Open.bluetooth(a, sel.map { it.file }) })
         val locked = sel.filter { it.kind == Kind.LOCKED }
         if (locked.isNotEmpty() && locked.size == sel.size) items.add(PopMenu.Item("unlock", L.t("Descifrar", "Decrypt")) { decryptDialog(locked.map { it.file }) })

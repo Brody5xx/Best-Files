@@ -122,7 +122,9 @@ enum class Find(val es: String, val en: String, val icon: String, val color: Int
     RECENT("Recientes", "Recent", "clock", 0xFF0EA5E9.toInt()),
     LARGE("Archivos grandes", "Large files", "chart", 0xFFF97316.toInt()),
     HIDDEN("Ocultos", "Hidden", "hidden", 0xFF8B5CF6.toInt()),
-    LOCKED("Cifrados", "Encrypted", "lock", 0xFF10B981.toInt());
+    LOCKED("Cifrados", "Encrypted", "lock", 0xFF10B981.toInt()),
+    DUPES("Duplicados", "Duplicates", "copies", 0xFFEC4899.toInt()),
+    EMPTY("Carpetas vacías", "Empty folders", "folder", 0xFF64748B.toInt());
     val title get() = L.t(es, en)
 }
 
@@ -143,7 +145,56 @@ object Finder {
         }
     }
 
+    /** Huella del archivo: tamaño + principio + final (y todo si es pequeño) */
+    private fun fingerprint(f: File): String? = try {
+        val md = MessageDigest.getInstance("MD5")
+        java.io.RandomAccessFile(f, "r").use { r ->
+            val len = r.length(); val buf = ByteArray(64 * 1024)
+            if (len <= 4L * 1024 * 1024) { var n: Int; while (r.read(buf).also { n = it } > 0) md.update(buf, 0, n) }
+            else { r.readFully(buf); md.update(buf); r.seek(len / 2); r.readFully(buf); md.update(buf); r.seek(len - buf.size); r.readFully(buf); md.update(buf) }
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
+    } catch (_: Exception) { null }
+
+    /** Carpetas sin ningún archivo adentro (ni en sus subcarpetas) */
+    private fun emptyDirs(ctx: Context, stop: () -> Boolean): List<FItem> {
+        val out = ArrayList<FItem>()
+        val trash = Trash.dir.absolutePath
+        fun visit(d: File): Boolean { // true = vacía
+            if (stop() || skip(d.absolutePath, trash) || d.name == "Android") return false
+            val list = d.listFiles() ?: return false
+            var empty = true
+            val sub = ArrayList<File>()
+            for (f in list) { if (f.isDirectory) { if (visit(f)) sub.add(f) else empty = false } else empty = false }
+            if (!empty) sub.forEach { out.add(FItem(it, isDir = true).also { x -> x.count = 0 }) }
+            return empty
+        }
+        for (r in listOf(Storage.root) + Storage.others(ctx)) {
+            val l = r.listFiles() ?: continue
+            for (f in l) if (f.isDirectory && !f.name.startsWith(".") && visit(f)) out.add(FItem(f, isDir = true).also { x -> x.count = 0 })
+        }
+        return out.sortedBy { it.path.lowercase() }
+    }
+
     fun load(ctx: Context, t: Find, stop: () -> Boolean): List<FItem> = when (t) {
+        Find.EMPTY -> emptyDirs(ctx, stop)
+        Find.DUPES -> {
+            val bySize = HashMap<Long, MutableList<File>>()
+            walk(ctx, stop) { f, _ -> val l = f.length(); if (l >= 1024 && f.name != ".nomedia") bySize.getOrPut(l) { ArrayList() }.add(f) }
+            val out = ArrayList<FItem>()
+            var group = 0
+            for ((_, files) in bySize.entries.sortedByDescending { it.key }) {
+                if (stop() || files.size < 2) continue
+                val byHash = files.groupBy { fingerprint(it) }
+                for ((h, same) in byHash) {
+                    if (h == null || same.size < 2) continue
+                    group++
+                    same.sortedBy { it.lastModified() }.forEach { out.add(FItem(it, isDir = false, extra = group)) }
+                }
+                if (out.size > 5000) break
+            }
+            out
+        }
         Find.RECENT -> Cats.recent(ctx, 300)
         Find.LARGE -> {
             val q = PriorityQueue<File>(compareBy { it.length() })

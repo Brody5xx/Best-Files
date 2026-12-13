@@ -95,6 +95,7 @@ class ViewerActivity : Activity() {
         countT = label("", 12f, 0xCCFFFFFF.toInt(), lines = 1)
         col.addView(titleT, lp(MATCH, WRAP)); col.addView(countT, lp(MATCH, WRAP).m(t = 3.dp))
         bar.addView(col, lp(0, WRAP, 1f).m(l = 4.dp))
+        bar.addView(iconBtn("tv", Color.WHITE) { Cast.show(this, file) }.apply { tag = "tv" })
         bar.addView(iconBtn("share", Color.WHITE) { Open.share(this, listOf(file)) })
         bar.addView(iconBtn("open", Color.WHITE) { Open.with(this, file, true) })
         bar.addView(iconBtn("info", Color.WHITE) { info() })
@@ -104,6 +105,7 @@ class ViewerActivity : Activity() {
 
     private fun setTitle() {
         titleT.text = file.name
+        (top as? android.view.ViewGroup)?.findViewWithTag<View>("tv")?.visibility = kindOf(file.name, false).let { if (it == Kind.IMAGE || it == Kind.VIDEO || it == Kind.AUDIO) View.VISIBLE else View.GONE }
         countT.text = (if (siblings.size > 1) "${index + 1} / ${siblings.size}  ·  " else "") + fmtSize(file.length())
     }
 

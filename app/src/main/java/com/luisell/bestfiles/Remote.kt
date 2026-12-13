@@ -101,16 +101,17 @@ class WebServer(val ctx: Context) {
                 val path = full.substringBefore('?')
                 val q = HashMap<String, String>()
                 full.substringAfter('?', "").split('&').forEach { kv -> val i = kv.indexOf('='); if (i > 0) q[kv.substring(0, i)] = URLDecoder.decode(kv.substring(i + 1), "UTF-8") }
-                val cookieOk = (headers["cookie"] ?: "").contains("bf=$token")
+                val castPath = if (path.startsWith("/c/$token/")) URLDecoder.decode(path.removePrefix("/c/$token").replace("+", "%2B"), "UTF-8") else null
+                val cookieOk = (headers["cookie"] ?: "").contains("bf=$token") || castPath != null
                 if (q["k"] != token && !cookieOk) { text(out, 403, L.t("Acceso denegado. Usa la dirección completa que aparece en la app.", "Access denied. Use the full address shown in the app.")); return }
                 val setCookie = if (!cookieOk) "Set-Cookie: bf=$token; Path=/; HttpOnly\r\n" else ""
-                val target = File(q["p"] ?: Storage.root.absolutePath)
+                val target = File(castPath ?: q["p"] ?: Storage.root.absolutePath)
                 if (!allowed(target)) { text(out, 404, "No"); return }
                 when {
                     method == "POST" && path == "/up" -> { upload(inp, headers, target); redirect(out, "/?p=" + enc(target.absolutePath), setCookie) }
                     path == "/zip" && target.isDirectory -> zip(out, target)
                     target.isDirectory -> page(out, target, setCookie)
-                    target.isFile -> send(out, target, headers["range"], q["dl"] == "1", setCookie)
+                    target.isFile -> send(out, target, headers["range"], q["dl"] == "1", setCookie, method == "HEAD")
                     else -> text(out, 404, L.t("No encontrado", "Not found"))
                 }
             } catch (_: Exception) {}
@@ -126,7 +127,7 @@ class WebServer(val ctx: Context) {
         o.write("HTTP/1.1 303 See Other\r\nLocation: $to\r\n${cookie}Content-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); o.flush()
     }
 
-    private fun send(o: OutputStream, f: File, range: String?, dl: Boolean, cookie: String) {
+    private fun send(o: OutputStream, f: File, range: String?, dl: Boolean, cookie: String, head: Boolean = false) {
         val len = f.length()
         var start = 0L; var end = len - 1; var partial = false
         if (range != null && range.startsWith("bytes=")) {
@@ -143,8 +144,11 @@ class WebServer(val ctx: Context) {
         h.append("Content-Type: ${mimeOf(f.name).let { if (it == "*/*") "application/octet-stream" else it }}\r\n")
         h.append("Content-Length: $count\r\nAccept-Ranges: bytes\r\nContent-Disposition: $disp\r\n").append(cookie)
         if (partial) h.append("Content-Range: bytes $start-$end/$len\r\n")
+        h.append("transferMode.dlna.org: ").append(if (kindOf(f.name, false) == Kind.IMAGE) "Interactive" else "Streaming").append("\r\n")
+        h.append("contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n")
         h.append("Connection: close\r\n\r\n")
         o.write(h.toString().toByteArray())
+        if (head) { o.flush(); return }
         FileInputStream(f).use { i ->
             i.skip(start)
             val buf = ByteArray(128 * 1024); var left = count

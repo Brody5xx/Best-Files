@@ -136,6 +136,9 @@ class Ic(val name: String, var color: Int, private val sw: Float = 1.8f) : Drawa
             "server" -> { rr(4f, 3.5f, 20f, 10.5f, 2f); rr(4f, 13.5f, 20f, 20.5f, 2f); circ(7.5f, 7f, 1f, true); circ(7.5f, 17f, 1f, true); ln(11f, 7f, 16.5f, 7f); ln(11f, 17f, 16.5f, 17f) }
             "cloud" -> path { moveTo(7.5f, 18.5f); quadTo(3f, 18.5f, 3f, 14.6f); quadTo(3f, 11.1f, 6.6f, 10.9f); quadTo(7.4f, 5.8f, 12f, 5.8f); quadTo(16.6f, 5.8f, 17.4f, 10.9f); quadTo(21f, 11.1f, 21f, 14.6f); quadTo(21f, 18.5f, 16.5f, 18.5f); close() }
             "upload" -> { ln(12f, 15f, 12f, 4f); path { moveTo(7.5f, 8.5f); lineTo(12f, 4f); lineTo(16.5f, 8.5f) }; ln(5f, 19.5f, 19f, 19.5f) }
+            "tv" -> { rr(2.5f, 4.5f, 21.5f, 17f, 2f); ln(8f, 20.5f, 16f, 20.5f) }
+            "copies" -> { rr(8f, 8f, 20f, 20f, 2.2f); rr(4f, 4f, 16f, 16f, 2.2f) }
+            "broom" -> { ln(15f, 3f, 11f, 11f); path { moveTo(6f, 11f); lineTo(16f, 13.5f); lineTo(14f, 21f); lineTo(4f, 18.5f); close() }; ln(8f, 14f, 7f, 19f); ln(11.5f, 15f, 10.5f, 20f) }
             else -> fileShape()
         }
         canvas.restore()
