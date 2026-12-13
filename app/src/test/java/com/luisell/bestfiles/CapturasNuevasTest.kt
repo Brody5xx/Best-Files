@@ -76,4 +76,17 @@ class CapturasNuevasTest {
         act.push(DualScreen(act, r, File(r, "Download")), false); idle()
         shot(act.window.decorView, "31_doble")
     }
+
+    @Test fun pantallasTv() {
+        if (System.getenv("CAPTURAS") == null) return
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        shadowOf(ctx).grantPermissions(android.Manifest.permission.WRITE_EXTERNAL_STORAGE, android.Manifest.permission.READ_EXTERNAL_STORAGE)
+        Prefs.init(ctx); Prefs.sp.edit().putBoolean("guideOffered", true).putString("tvs", "[{\"name\":\"TV de la sala\",\"host\":\"192.168.1.50\",\"port\":5555}]").apply()
+        val act = Robolectric.buildActivity(MainActivity::class.java).setup().visible().get()
+        idle()
+        act.push(TvScreen(act), false); idle(2500)
+        shot(act.window.decorView, "40_tv")
+        act.push(RemoteCtlScreen(act), false); idle()
+        shot(act.window.decorView, "41_control")
+    }
 }

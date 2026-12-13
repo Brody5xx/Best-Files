@@ -141,6 +141,19 @@ class Ic(val name: String, var color: Int, private val sw: Float = 1.8f) : Drawa
             "broom" -> { ln(15f, 3f, 11f, 11f); path { moveTo(6f, 11f); lineTo(16f, 13.5f); lineTo(14f, 21f); lineTo(4f, 18.5f); close() }; ln(8f, 14f, 7f, 19f); ln(11.5f, 15f, 10.5f, 20f) }
             "finger" -> { path { moveTo(6.5f, 9f); quadTo(8f, 4.5f, 12f, 4.5f); quadTo(16.5f, 4.5f, 17.5f, 9.5f) }; path { moveTo(8.5f, 19f); quadTo(7.8f, 15f, 8.3f, 12f); quadTo(9f, 8.5f, 12f, 8.5f); quadTo(15.3f, 8.5f, 15.5f, 12.5f); quadTo(15.6f, 15f, 14.8f, 17.5f) }; path { moveTo(12f, 12f); quadTo(12.3f, 16f, 11.2f, 20f) }; path { moveTo(18.2f, 12.5f); quadTo(18.3f, 15f, 17.8f, 16.5f) } }
             "dual" -> { rr(4f, 3.5f, 20f, 20.5f, 2.5f); ln(4f, 12f, 20f, 12f); path { moveTo(14f, 6.5f); lineTo(16f, 8.5f); lineTo(14f, 10.5f) }; ln(8f, 8.5f, 16f, 8.5f); path { moveTo(10f, 13.5f); lineTo(8f, 15.5f); lineTo(10f, 17.5f) }; ln(8f, 15.5f, 16f, 15.5f) }
+            "remote" -> { rr(7f, 2.5f, 17f, 21.5f, 3f); circ(12f, 8f, 2.4f); circ(9.8f, 14f, 0.9f, true); circ(14.2f, 14f, 0.9f, true); circ(9.8f, 17.5f, 0.9f, true); circ(14.2f, 17.5f, 0.9f, true) }
+            "record" -> { circ(12f, 12f, 9f); circ(12f, 12f, 4.5f, true) }
+            "mirror" -> { rr(2.5f, 4.5f, 21.5f, 16f, 2f); ln(8f, 20f, 16f, 20f); rr(14f, 9f, 19f, 18.5f, 1.5f) }
+            "power" -> { ln(12f, 3f, 12f, 11f); path { moveTo(7f, 6.5f); quadTo(4f, 9f, 4f, 13f); quadTo(4f, 21f, 12f, 21f); quadTo(20f, 21f, 20f, 13f); quadTo(20f, 9f, 17f, 6.5f) } }
+            "volup", "voldown", "mute" -> {
+                path { moveTo(4f, 9.5f); lineTo(7.5f, 9.5f); lineTo(11.5f, 5.5f); lineTo(11.5f, 18.5f); lineTo(7.5f, 14.5f); lineTo(4f, 14.5f); close() }
+                when (name) {
+                    "volup" -> { ln(17.5f, 9f, 17.5f, 15f); ln(14.5f, 12f, 20.5f, 12f) }
+                    "voldown" -> ln(14.5f, 12f, 20.5f, 12f)
+                    else -> { ln(15f, 9.5f, 20f, 14.5f); ln(20f, 9.5f, 15f, 14.5f) }
+                }
+            }
+            "backspace" -> { path { moveTo(8f, 5.5f); lineTo(20f, 5.5f); quadTo(21.5f, 5.5f, 21.5f, 7f); lineTo(21.5f, 17f); quadTo(21.5f, 18.5f, 20f, 18.5f); lineTo(8f, 18.5f); lineTo(2.5f, 12f); close() }; ln(11.5f, 9.5f, 16.5f, 14.5f); ln(16.5f, 9.5f, 11.5f, 14.5f) }
             else -> fileShape()
         }
         canvas.restore()

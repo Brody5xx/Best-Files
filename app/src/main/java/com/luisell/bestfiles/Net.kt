@@ -53,8 +53,8 @@ class Conn(
 ) {
     fun json() = JSONObject().put("id", id).put("type", type).put("name", name).put("host", host).put("port", port)
         .put("user", user).put("pass", pass).put("path", path).put("domain", domain)
-    val typeLabel get() = when (type) { "smb" -> "LAN"; "ftp" -> "FTP"; "ftps" -> "FTPS"; else -> "WebDAV" }
-    val icon get() = when (type) { "smb" -> "lan"; "webdav" -> "cloud"; else -> "server" }
+    val typeLabel get() = when (type) { "smb" -> "LAN"; "ftp" -> "FTP"; "ftps" -> "FTPS"; "adb" -> "TV"; else -> "WebDAV" }
+    val icon get() = when (type) { "smb" -> "lan"; "webdav" -> "cloud"; "adb" -> "tv"; else -> "server" }
     val color get() = when (type) { "smb" -> 0xFF3D7BFF.toInt(); "webdav" -> 0xFF0EA5E9.toInt(); else -> 0xFF10B981.toInt() }
     companion object {
         fun from(o: JSONObject) = Conn(o.getString("id"), o.getString("type"), o.optString("name"), o.optString("host"), o.optInt("port"),
@@ -231,7 +231,7 @@ class DavFs(val c: Conn) : RemoteFs {
     override fun close() {}
 }
 
-fun openFs(c: Conn): RemoteFs = when (c.type) { "smb" -> SmbFs(c); "webdav" -> DavFs(c); else -> FtpFs(c) }
+fun openFs(c: Conn): RemoteFs = when (c.type) { "smb" -> SmbFs(c); "webdav" -> DavFs(c); "adb" -> AdbFs(); else -> FtpFs(c) }
 
 // =================== PANTALLA: lista de conexiones ===================
 class NetScreen(a: MainActivity) : Screen(a) {
@@ -647,7 +647,7 @@ class RemoteBrowser(a: MainActivity, val c: Conn) : Screen(a) {
     override fun back(): Boolean {
         if (adapter.selecting) { exitSel(); return true }
         val start = c.path
-        if (fs != null && dir != start && dir != "/" && dir.length > start.length) { load(parentOf(dir)); return true }
+        if (fs != null && dir != "/" && (dir != start || c.type == "adb") && (dir.length > start.length || c.type == "adb")) { load(parentOf(dir)); return true }
         Ops.io.execute { fs?.close() }
         return false
     }

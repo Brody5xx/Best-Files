@@ -17,3 +17,5 @@
 -dontwarn org.brotli.**
 -dontwarn org.objectweb.asm.**
 -dontwarn com.github.junrar.**
+-keep class dadb.** { *; }
+-dontwarn dadb.**

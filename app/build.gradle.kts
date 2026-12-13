@@ -78,6 +78,8 @@ dependencies {
     implementation("org.apache.commons:commons-compress:1.21")
     implementation("org.tukaani:xz:1.9")
     implementation("com.github.junrar:junrar:7.5.5")
+    // Control de TV por depuración ADB (Wi-Fi)
+    implementation("dev.mobile:dadb:1.2.10")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.13")
 }

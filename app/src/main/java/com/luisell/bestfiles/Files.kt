@@ -594,6 +594,18 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         items.add(PopMenu.Item("share", L.t("Compartir", "Share")) { Open.share(a, sel.map { it.file }) })
         if (sel.size == 1 && sel[0].kind.let { it == Kind.IMAGE || it == Kind.VIDEO || it == Kind.AUDIO })
             items.add(PopMenu.Item("tv", L.t("Ver en la TV", "Show on TV")) { exitSelection(); Cast.show(a, sel[0].file) })
+        val isApk = sel.isNotEmpty() && sel.all { extOf(it.name) in setOf("apk", "apks", "xapk") }
+        items.add(PopMenu.Item("tv", if (isApk) L.t("Instalar en la TV", "Install on TV") else L.t("Enviar a la TV", "Send to TV")) {
+            if (!Adb.connected) { a.toast(L.t("Primero conecta tu TV", "Connect your TV first")); a.push(TvScreen(a)); return@Item }
+            val fs = sel.map { it.file }
+            exitSelection()
+            if (isApk) {
+                var errors: List<String> = emptyList()
+                Ops.run(a, L.t("Instalando en la TV", "Installing on TV"), { job -> job.total = fs.size.toLong(); errors = Adb.install(a, fs, job) }) { err -> TvScreen.installResult(a, view, err, errors, fs.size) }
+            } else Ops.run(a, L.t("Enviando a la TV", "Sending to TV"), { job -> Adb.push(fs, "/sdcard/Download/", job) }) { err ->
+                if (err == null) Snack.show(view, L.t("Enviado a Download de la TV", "Sent to the TV's Download folder")) else if (err !is Cancelled) Snack.show(view, L.t("Error: ", "Error: ") + (err.message ?: ""))
+            }
+        })
         items.add(PopMenu.Item("bluetooth", L.t("Enviar por Bluetooth", "Send via Bluetooth")) { Open.bluetooth(a, sel.map { it.file }) })
         val locked = sel.filter { it.kind == Kind.LOCKED }
         if (locked.isNotEmpty() && locked.size == sel.size) items.add(PopMenu.Item("unlock", L.t("Descifrar", "Decrypt")) { decryptDialog(locked.map { it.file }) })
