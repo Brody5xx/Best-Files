@@ -131,6 +131,11 @@ class Ic(val name: String, var color: Int, private val sw: Float = 1.8f) : Drawa
             "starfill" -> path(true) { moveTo(12f, 3.5f); lineTo(14.6f, 8.9f); lineTo(20.5f, 9.6f); lineTo(16.1f, 13.6f); lineTo(17.3f, 19.5f); lineTo(12f, 16.6f); lineTo(6.7f, 19.5f); lineTo(7.9f, 13.6f); lineTo(3.5f, 9.6f); lineTo(9.4f, 8.9f); close() }
             "chart" -> { rr(4f, 12f, 8f, 20f, 1.2f); rr(10f, 7f, 14f, 20f, 1.2f); rr(16f, 3.5f, 20f, 20f, 1.2f) }
             "hidden" -> { path { moveTo(2.5f, 12f); quadTo(12f, 2.5f, 21.5f, 12f); quadTo(12f, 21.5f, 2.5f, 12f); close() }; circ(12f, 12f, 3f); ln(4f, 4f, 20f, 20f) }
+            "help" -> { circ(12f, 12f, 9f); path { moveTo(9.3f, 9.4f); quadTo(9.5f, 6.8f, 12f, 6.8f); quadTo(14.7f, 6.8f, 14.7f, 9.3f); quadTo(14.7f, 11f, 12.8f, 11.8f); quadTo(12f, 12.2f, 12f, 13.6f) }; circ(12f, 16.9f, 1.1f, true) }
+            "lan" -> { rr(9f, 3f, 15f, 8.5f, 1.3f); rr(3f, 15.5f, 9f, 21f, 1.3f); rr(15f, 15.5f, 21f, 21f, 1.3f); ln(12f, 8.5f, 12f, 12f); path { moveTo(6f, 15.5f); lineTo(6f, 12f); lineTo(18f, 12f); lineTo(18f, 15.5f) } }
+            "server" -> { rr(4f, 3.5f, 20f, 10.5f, 2f); rr(4f, 13.5f, 20f, 20.5f, 2f); circ(7.5f, 7f, 1f, true); circ(7.5f, 17f, 1f, true); ln(11f, 7f, 16.5f, 7f); ln(11f, 17f, 16.5f, 17f) }
+            "cloud" -> path { moveTo(7.5f, 18.5f); quadTo(3f, 18.5f, 3f, 14.6f); quadTo(3f, 11.1f, 6.6f, 10.9f); quadTo(7.4f, 5.8f, 12f, 5.8f); quadTo(16.6f, 5.8f, 17.4f, 10.9f); quadTo(21f, 11.1f, 21f, 14.6f); quadTo(21f, 18.5f, 16.5f, 18.5f); close() }
+            "upload" -> { ln(12f, 15f, 12f, 4f); path { moveTo(7.5f, 8.5f); lineTo(12f, 4f); lineTo(16.5f, 8.5f) }; ln(5f, 19.5f, 19f, 19.5f) }
             else -> fileShape()
         }
         canvas.restore()

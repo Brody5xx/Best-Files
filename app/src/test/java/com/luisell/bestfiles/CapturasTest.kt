@@ -155,4 +155,16 @@ class CapturasTest {
         shot(act.window.decorView, "12_ajustes_color")
         Prefs.accent = 0
     }
+
+    @Test fun capturasGuia() {
+        if (System.getenv("CAPTURAS") == null) return
+        fake()
+        Prefs.init(org.robolectric.RuntimeEnvironment.getApplication()); Prefs.sp.edit().putBoolean("guideOffered", true).apply()
+        val act = Robolectric.buildActivity(MainActivity::class.java).setup().visible().get()
+        idle()
+        act.push(GuideScreen(act, "pc"), false); idle()
+        shot(act.window.decorView, "20_guia")
+        act.push(NetScreen(act), false); idle()
+        shot(act.window.decorView, "21_red")
+    }
 }

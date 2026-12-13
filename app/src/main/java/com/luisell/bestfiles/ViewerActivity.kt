@@ -333,7 +333,7 @@ class ViewerActivity : Activity() {
         val bg = if (Pal.dark) 0xFF0F1115.toInt() else 0xFFFAFAFC.toInt()
         val sv = ScrollView(this).apply { setBackgroundColor(bg) }
         val tv = label("", 14f, Pal.text).apply {
-            setTextIsSelectable(true); setLineSpacing(0f, 1.25f)
+            setTextIsSelectable(true); setLineSpacing(0f, 1.25f); setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom + 4.dp)
             setPadding(18.dp, 78.dp, 18.dp, 40.dp)
             if (extOf(file.name) !in setOf("txt", "md", "srt", "csv")) typeface = Typeface.MONOSPACE
         }

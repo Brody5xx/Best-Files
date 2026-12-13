@@ -1,1 +1,11 @@
 -keep class com.luisell.bestfiles.** { *; }
+-keep class jcifs.** { *; }
+-keep class org.bouncycastle.** { *; }
+-dontwarn javax.**
+-dontwarn org.slf4j.**
+-dontwarn org.bouncycastle.**
+-dontwarn jcifs.**
+-dontwarn org.ietf.jgss.**
+-dontwarn okhttp3.internal.platform.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**

@@ -40,6 +40,10 @@ android {
         }
     }
 
+    packaging {
+        resources.excludes += setOf("META-INF/versions/**", "META-INF/*.md", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES")
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -58,7 +62,7 @@ android {
 
 // Las fotos de pantallas (Robolectric) solo se sacan aquí para revisar el diseño; en GitHub no se corren
 tasks.withType<Test>().configureEach {
-    if (System.getenv("CI") != null) exclude("**/CapturasTest*")
+    if (System.getenv("CI") != null) exclude("**/Capturas*")
 }
 
 dependencies {
@@ -66,6 +70,10 @@ dependencies {
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     // Compartir y abrir archivos con otras apps
     implementation("androidx.core:core:1.13.1")
+    // Red: LAN (carpetas compartidas de Windows/SMB), FTP y WebDAV
+    implementation("eu.agno3.jcifs:jcifs-ng:2.1.10")
+    implementation("commons-net:commons-net:3.11.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.13")
 }

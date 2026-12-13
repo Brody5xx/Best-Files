@@ -44,6 +44,23 @@ class MainActivity : Activity() {
     private var firstResume = true
 
     companion object { var reopenSettings = false }
+    private var pickCb: ((List<Uri>) -> Unit)? = null
+
+    /** Abre el selector de archivos del teléfono (para subir a la red) */
+    fun pickFiles(cb: (List<Uri>) -> Unit) {
+        pickCb = cb
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        try { @Suppress("DEPRECATION") startActivityForResult(i, 77) } catch (_: Exception) { toast(L.t("No se pudo abrir el selector", "Couldn't open the picker")) }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 77 || resultCode != RESULT_OK || data == null) return
+        val out = ArrayList<Uri>()
+        data.clipData?.let { c -> for (i in 0 until c.itemCount) out.add(c.getItemAt(i).uri) } ?: data.data?.let { out.add(it) }
+        pickCb?.invoke(out); pickCb = null
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,6 +109,16 @@ class MainActivity : Activity() {
         stack.clear(); host.removeAllViews()
         push(HomeScreen(this), false)
         if (reopenSettings) { reopenSettings = false; push(SettingsScreen(this), false) }
+        else if (!Prefs.sp.getBoolean("guideOffered", false)) {
+            Prefs.sp.edit().putBoolean("guideOffered", true).apply()
+            host.postDelayed({
+                Dlg(this).title(L.t("Bienvenido a Best Files", "Welcome to Best Files"))
+                    .message(L.t("¿Quieres ver la guía? Te explica paso a paso para qué sirve cada cosa. También la encuentras siempre en el botón ? del inicio.",
+                        "Want to see the guide? It explains step by step what everything does. It's always on the ? button on the home screen."))
+                    .btn(L.t("Ahora no", "Not now"), Pal.sub)
+                    .btn(L.t("Ver la guía", "See the guide")) { push(GuideScreen(this)) }.show()
+            }, 900)
+        }
         Ops.io.execute { Trash.purgeOld() }
     }
 
@@ -145,7 +172,7 @@ class MainActivity : Activity() {
         col.addView(label("Best Files", 30f, Pal.text, true), lp(WRAP, WRAP).m(t = 26.dp))
         col.addView(label(L.t("Para ver, ordenar y limpiar tus archivos, Best Files necesita permiso para acceder a todos los archivos del teléfono.",
             "To show, organize and clean your files, Best Files needs permission to access all files on your phone."), 15.5f, Pal.sub).apply {
-            gravity = Gravity.CENTER; setLineSpacing(0f, 1.25f)
+            gravity = Gravity.CENTER; setLineSpacing(0f, 1.25f); setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom + 4.dp)
         }, lp(MATCH, WRAP).m(t = 14.dp))
         col.addView(label(L.t("Permitir acceso", "Allow access"), 16f, Color.WHITE, true).apply {
             gravity = Gravity.CENTER; setPadding(28.dp, 17.dp, 28.dp, 17.dp)
@@ -183,6 +210,7 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         // encabezado
         val head = a.hbox().apply { setPadding(4.dp, 10.dp, 0, 10.dp) }
         head.addView(a.label("Best Files", 28f, Pal.text, true), lp(0, WRAP, 1f))
+        head.addView(a.iconBtn("help") { a.push(GuideScreen(a)) })
         head.addView(a.iconBtn("settings") { a.push(SettingsScreen(a)) })
         col.addView(head, lp(MATCH, WRAP))
 
@@ -223,6 +251,7 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         col.addView(section(L.t("Conectar", "Connect")))
         val net = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
         net.addView(listRow("pc", 0xFF3D7BFF.toInt(), L.t("Acceso desde PC", "PC access"), a.label(L.t("Ver y pasar archivos por Wi-Fi desde el navegador", "Browse and transfer files over Wi-Fi from a browser"), 12.5f, Pal.sub)) { a.push(RemoteScreen(a)) })
+        net.addView(listRow("lan", 0xFF10B981.toInt(), L.t("Red: LAN, FTP y WebDAV", "Network: LAN, FTP and WebDAV"), a.label(L.t("Abrir archivos de una PC, servidor o nube", "Open files from a PC, server or cloud"), 12.5f, Pal.sub)) { a.push(NetScreen(a)) })
         net.addView(listRow("bluetooth", 0xFF0EA5E9.toInt(), "Bluetooth", a.label(L.t("Enviar archivos a otro teléfono", "Send files to another phone"), 12.5f, Pal.sub)) {
             Dlg(a).title("Bluetooth").message(L.t("Abre una carpeta, mantén presionado los archivos que quieres enviar y toca Más > Enviar por Bluetooth.",
                 "Open a folder, long-press the files you want to send and tap More > Send via Bluetooth."))
@@ -489,6 +518,14 @@ class SettingsScreen(a: MainActivity) : Screen(a) {
         col.addView(info(L.t("Lo que borras va a la papelera y se borra solo después de ${Trash.DAYS} días. Puedes recuperarlo antes.",
             "Deleted files go to the trash and are removed automatically after ${Trash.DAYS} days. You can restore them before that.")))
 
+        col.addView(head("help", L.t("Ayuda", "Help")))
+        col.addView(a.hbox().apply {
+            background = ripple(round(Pal.card, 20f), 20f); setPadding(18.dp, 16.dp, 14.dp, 16.dp)
+            addView(a.label(L.t("Guía paso a paso de todas las funciones", "Step-by-step guide to every feature"), 15f, Pal.text), lp(0, WRAP, 1f))
+            addView(ImageView(a).apply { setImageDrawable(Ic("chev", Pal.sub)) }, lp(18.dp, 18.dp))
+            setOnClickListener { a.push(GuideScreen(a)) }
+        }, lp(MATCH, WRAP))
+
         col.addView(head("info", L.t("Acerca de", "About")))
         val ver = try { a.packageManager.getPackageInfo(a.packageName, 0).versionName } catch (_: Exception) { "" }
         val about = a.vbox().apply { background = round(Pal.card, 20f); setPadding(18.dp, 16.dp, 18.dp, 16.dp) }
@@ -512,7 +549,7 @@ class SettingsScreen(a: MainActivity) : Screen(a) {
     }
 
     private fun info(t: String) = a.label(t, 14f, Pal.sub).apply {
-        background = round(Pal.card, 20f); setPadding(18.dp, 16.dp, 18.dp, 16.dp); setLineSpacing(0f, 1.2f)
+        background = round(Pal.card, 20f); setPadding(18.dp, 16.dp, 18.dp, 16.dp); setLineSpacing(0f, 1.2f); setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom + 4.dp)
         layoutParams = lp(MATCH, WRAP)
     }
 

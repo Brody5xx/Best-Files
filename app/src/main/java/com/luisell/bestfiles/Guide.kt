@@ -1,0 +1,230 @@
+package com.luisell.bestfiles
+
+import android.graphics.Color
+import android.view.Gravity
+import android.view.View
+import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import java.io.File
+
+/** Guía: explica en sencillo para qué sirve cada cosa y cómo usarla, paso a paso */
+class GuideScreen(a: MainActivity, private val focus: String? = null) : Screen(a) {
+    override val view = FrameLayout(a)
+
+    private class Topic(val id: String, val icon: String, val color: Int, val title: String, val what: String, val steps: List<String>, val tryIt: (() -> Unit)?)
+
+    private fun topics(): List<Topic> = listOf(
+        Topic("basic", "home", Pal.accent, L.t("Lo básico: moverte por tus archivos", "Basics: moving around your files"),
+            L.t("En el inicio ves cuánto espacio tienes, tus categorías y tus carpetas. Todo lo que hay en tu teléfono está en \"Almacenamiento interno\".",
+                "The home screen shows your free space, categories and folders. Everything on your phone is in \"Internal storage\"."),
+            listOf(
+                L.t("Toca la tarjeta de color \"Almacenamiento interno\" para ver todas tus carpetas.", "Tap the colored \"Internal storage\" card to see all your folders."),
+                L.t("Toca una carpeta para entrar. Arriba aparece el camino (la ruta): toca cualquier parte para volver a esa carpeta.", "Tap a folder to open it. The path appears at the top: tap any part to jump back there."),
+                L.t("Para volver atrás usa la flecha de arriba o el botón atrás del teléfono.", "To go back use the top arrow or the phone's back button."),
+                L.t("El botón de cuadritos cambia entre lista y cuadrícula. El de tres puntos tiene más opciones (ordenar, ver ocultos...).", "The squares button switches list and grid. The three dots have more options (sort, show hidden...)."),
+            )) { a.push(FilesScreen(a, Mode.Folder(Storage.root))) },
+        Topic("cats", "grid", 0xFF22B07D.toInt(), L.t("Categorías", "Categories"),
+            L.t("Juntan tus archivos por tipo, estén en la carpeta que estén. Así encuentras rápido todas tus fotos, videos o documentos.",
+                "They group your files by type, wherever they are. So you quickly find all your photos, videos or documents."),
+            listOf(
+                L.t("En el inicio toca una categoría, por ejemplo Imágenes.", "On the home screen tap a category, for example Images."),
+                L.t("Debajo de cada una ves cuántos archivos hay y cuánto espacio ocupan.", "Under each one you see how many files there are and how much space they use."),
+                L.t("Dentro puedes ordenar por fecha, nombre, tamaño o tipo con el botón de rayitas.", "Inside you can sort by date, name, size or type with the lines button."),
+            )) { a.push(FilesScreen(a, Mode.Category(Cat.IMAGES))) },
+        Topic("select", "selall", Pal.accent, L.t("Seleccionar varios archivos", "Selecting several files"),
+            L.t("Para hacer algo con un archivo (copiar, borrar, compartir...) primero hay que seleccionarlo.", "To do something with a file (copy, delete, share...) you first select it."),
+            listOf(
+                L.t("Mantén el dedo presionado sobre un archivo hasta que vibre. Aparece un círculo con una palomita.", "Press and hold a file until it vibrates. A circle with a check appears."),
+                L.t("Toca otros archivos para agregarlos. Toca de nuevo para quitarlos.", "Tap other files to add them. Tap again to remove them."),
+                L.t("Abajo sale una barra con las acciones: Copiar, Mover, Renombrar, Borrar y Más.", "A bar appears at the bottom: Copy, Move, Rename, Delete and More."),
+                L.t("El botón de arriba a la derecha selecciona todo. La X cancela.", "The top right button selects all. The X cancels."),
+            ), null),
+        Topic("copy", "copy", 0xFF0EA5E9.toInt(), L.t("Copiar y mover", "Copy and move"),
+            L.t("Copiar deja el archivo donde estaba y pone otro igual en la carpeta nueva. Mover lo cambia de lugar.", "Copy keeps the file where it was and puts a copy in the new folder. Move changes its place."),
+            listOf(
+                L.t("Selecciona los archivos y toca Copiar o Mover.", "Select the files and tap Copy or Move."),
+                L.t("Ve a la carpeta donde los quieres poner.", "Go to the folder where you want them."),
+                L.t("Abajo aparece \"Pegar aquí\". Tócalo y listo.", "\"Paste here\" appears at the bottom. Tap it and you're done."),
+                L.t("Si ya existe un archivo con el mismo nombre, se le agrega (1), (2)... para no borrar nada.", "If a file with the same name exists, (1), (2)... is added so nothing is lost."),
+            ), null),
+        Topic("delete", "trash", Pal.danger, L.t("Borrar y la Papelera", "Deleting and the Trash"),
+            L.t("Lo que borras no se pierde enseguida: va a la Papelera por 30 días por si te equivocas.", "What you delete isn't lost right away: it goes to the Trash for 30 days in case of a mistake."),
+            listOf(
+                L.t("Selecciona y toca Borrar. Justo después sale \"Deshacer\" por unos segundos.", "Select and tap Delete. Right after, \"Undo\" shows for a few seconds."),
+                L.t("Para recuperar algo después, entra a Papelera (en Herramientas), selecciónalo y toca Restaurar.", "To get something back later, open Trash (in Tools), select it and tap Restore."),
+                L.t("Si marcas \"Borrar para siempre\" no va a la papelera y no se puede recuperar.", "If you check \"Delete forever\" it skips the trash and can't be recovered."),
+            )) { a.push(FilesScreen(a, Mode.TrashBin)) },
+        Topic("search", "search", 0xFF64748B.toInt(), L.t("Buscar", "Search"),
+            L.t("Encuentra un archivo por su nombre en todo el teléfono.", "Find a file by its name anywhere on the phone."),
+            listOf(
+                L.t("Toca \"Buscar archivos\" en el inicio.", "Tap \"Search files\" on the home screen."),
+                L.t("Escribe parte del nombre. Los resultados salen mientras escribes.", "Type part of the name. Results appear as you type."),
+                L.t("Debajo de cada resultado ves en qué carpeta está.", "Under each result you see which folder it's in."),
+            )) { a.push(FilesScreen(a, Mode.Search)) },
+        Topic("viewer", "image", 0xFF22B07D.toInt(), L.t("Ver fotos, videos, música y PDF", "View photos, videos, music and PDF"),
+            L.t("Best Files abre estos archivos por dentro, sin otra app.", "Best Files opens these files inside, without another app."),
+            listOf(
+                L.t("Fotos: junta o separa dos dedos para acercar. Toca dos veces para hacer zoom. Desliza a los lados para la siguiente.", "Photos: pinch to zoom. Double tap to zoom. Swipe sideways for the next one."),
+                L.t("Música: tiene botones de anterior, pausa y siguiente, y una barra para adelantar.", "Music: has previous, pause and next, and a bar to skip ahead."),
+                L.t("PDF: baja con el dedo. Abajo ves en qué página vas.", "PDF: scroll down. The page number shows at the bottom."),
+                L.t("Arriba hay botones para compartir, abrir con otra app y ver detalles.", "At the top there are buttons to share, open with another app and see details."),
+            ), null),
+        Topic("zip", "zip", 0xFFF97316.toInt(), L.t("Comprimir y extraer ZIP", "Compress and extract ZIP"),
+            L.t("Un ZIP mete muchos archivos en uno solo, más fácil de enviar y a veces más pequeño.", "A ZIP puts many files into one, easier to send and sometimes smaller."),
+            listOf(
+                L.t("Para crear: selecciona archivos o carpetas, toca Más > Comprimir (ZIP) y ponle nombre.", "To create: select files or folders, tap More > Compress (ZIP) and name it."),
+                L.t("Para abrir: toca el archivo .zip y elige \"Extraer aquí\". Se crea una carpeta con todo adentro.", "To open: tap the .zip and choose \"Extract here\". A folder is created with everything inside."),
+            ), null),
+        Topic("favs", "star", 0xFFF5A524.toInt(), L.t("Favoritos", "Favorites"),
+            L.t("Pon las carpetas que más usas en el inicio para entrar con un toque.", "Put the folders you use most on the home screen to open them with one tap."),
+            listOf(
+                L.t("Entra a la carpeta, toca los tres puntos de arriba y elige \"Agregar a favoritos\".", "Open the folder, tap the three dots at the top and choose \"Add to favorites\"."),
+                L.t("Aparece en el inicio, en la sección Favoritos.", "It shows on the home screen, under Favorites."),
+                L.t("Para quitarla, mantenla presionada en el inicio.", "To remove it, press and hold it on the home screen."),
+            ), null),
+        Topic("apps", "apps", 0xFF64748B.toInt(), L.t("Apps", "Apps"),
+            L.t("Muestra las apps instaladas. Sirve para guardar una copia del instalador (APK), compartir una app o desinstalarla.",
+                "Shows installed apps. Use it to save a copy of the installer (APK), share an app or uninstall it."),
+            listOf(
+                L.t("En Categorías toca Apps.", "In Categories tap Apps."),
+                L.t("Toca una app para ver las opciones.", "Tap an app to see the options."),
+                L.t("\"Copia de seguridad\" guarda el APK en la carpeta Best Files/Apps. Con ese archivo puedes volver a instalarla.", "\"Back up\" saves the APK in Best Files/Apps. With that file you can install it again."),
+                L.t("\"Compartir APK\" la envía a otra persona por WhatsApp, Bluetooth, etc.", "\"Share APK\" sends it to someone by WhatsApp, Bluetooth, etc."),
+            )) { a.push(AppsScreen(a)) },
+        Topic("lock", "lock", 0xFF10B981.toInt(), L.t("Cifrar con contraseña", "Encrypt with password"),
+            L.t("Protege archivos privados. Quedan como un archivo con candado que nadie puede abrir sin tu contraseña.", "Protects private files. They become a locked file nobody can open without your password."),
+            listOf(
+                L.t("Selecciona archivos y toca Más > Cifrar con contraseña.", "Select files and tap More > Encrypt with password."),
+                L.t("Escribe la contraseña dos veces. ¡No la olvides! Sin ella no hay forma de abrirlos.", "Type the password twice. Don't forget it! Without it there's no way to open them."),
+                L.t("Para abrirlos, toca el archivo con candado y escribe la contraseña.", "To open them, tap the locked file and type the password."),
+                L.t("En Herramientas > Cifrados ves todos tus archivos protegidos.", "In Tools > Encrypted you see all your protected files."),
+            )) { a.push(FilesScreen(a, Mode.Finder(Find.LOCKED))) },
+        Topic("tools", "chart", 0xFFF97316.toInt(), L.t("Recientes, Archivos grandes y Ocultos", "Recent, Large files and Hidden"),
+            L.t("Herramientas para encontrar cosas y liberar espacio.", "Tools to find things and free up space."),
+            listOf(
+                L.t("Recientes: lo último que guardaste o descargaste.", "Recent: the latest things you saved or downloaded."),
+                L.t("Archivos grandes: los que ocupan más de 10 MB, del más grande al más pequeño. Ideal para liberar espacio.", "Large files: those over 10 MB, biggest first. Great to free up space."),
+                L.t("Ocultos: fotos y videos que están en carpetas ocultas (que la galería no muestra).", "Hidden: photos and videos in hidden folders (the gallery doesn't show them)."),
+            )) { a.push(FilesScreen(a, Mode.Finder(Find.LARGE))) },
+        Topic("download", "clouddl", 0xFF3D7BFF.toInt(), L.t("Descargar desde un enlace", "Download from a link"),
+            L.t("Baja un archivo de internet si tienes su enlace (link).", "Downloads a file from the internet if you have its link."),
+            listOf(
+                L.t("Copia el enlace del archivo.", "Copy the file link."),
+                L.t("En Herramientas toca Descargar. El enlace se pega solo.", "In Tools tap Download. The link pastes itself."),
+                L.t("Toca Descargar. Verás el progreso en las notificaciones y queda en Descargas.", "Tap Download. You'll see progress in notifications and it goes to Downloads."),
+            ), null),
+        Topic("pc", "pc", 0xFF3D7BFF.toInt(), L.t("Acceso desde PC", "PC access"),
+            L.t("Ve y pasa archivos entre tu teléfono y una computadora por Wi-Fi, sin cable y sin instalar nada en la computadora.",
+                "Browse and move files between your phone and a computer over Wi-Fi, without a cable or installing anything on the computer."),
+            listOf(
+                L.t("El teléfono y la computadora deben estar en el mismo Wi-Fi.", "The phone and computer must be on the same Wi-Fi."),
+                L.t("En Conectar toca \"Acceso desde PC\". Aparece una dirección como http://192.168.1.5:8080/?k=abc123", "In Connect tap \"PC access\". An address like http://192.168.1.5:8080/?k=abc123 appears."),
+                L.t("En la computadora abre Chrome o Edge y escribe esa dirección completa.", "On the computer open Chrome or Edge and type that full address."),
+                L.t("Desde ahí puedes bajar archivos, subir archivos y descargar carpetas enteras en ZIP.", "From there you can download files, upload files and download whole folders as ZIP."),
+                L.t("Deja la pantalla abierta mientras lo usas. Al salir se apaga solo.", "Keep the screen open while using it. It turns off when you leave."),
+            )) { a.push(RemoteScreen(a)) },
+        Topic("bt", "bluetooth", 0xFF0EA5E9.toInt(), "Bluetooth",
+            L.t("Envía archivos a otro teléfono cercano sin internet.", "Send files to a nearby phone without internet."),
+            listOf(
+                L.t("Selecciona los archivos y toca Más > Enviar por Bluetooth.", "Select the files and tap More > Send via Bluetooth."),
+                L.t("Elige el otro teléfono de la lista. El otro debe tener el Bluetooth encendido y aceptar.", "Pick the other phone from the list. It must have Bluetooth on and accept."),
+            ), null),
+        Topic("net", "lan", 0xFF3D7BFF.toInt(), L.t("Red: LAN, FTP y WebDAV", "Network: LAN, FTP and WebDAV"),
+            L.t("Abre archivos que están en otro equipo como si estuvieran en tu teléfono.", "Open files stored on another device as if they were on your phone."),
+            listOf(
+                L.t("LAN: para carpetas compartidas de una PC (Windows o Mac) o de un disco de red en tu casa o trabajo. Necesitas la IP de la PC (ej. 192.168.1.20) y su usuario y contraseña.",
+                    "LAN: for shared folders on a PC (Windows or Mac) or a network drive. You need the PC's IP (e.g. 192.168.1.20) and its user and password."),
+                L.t("FTP: para servidores FTP (por ejemplo cámaras, grabadores o servidores web). Necesitas la dirección, usuario y contraseña.",
+                    "FTP: for FTP servers (for example cameras, recorders or web servers). You need the address, user and password."),
+                L.t("WebDAV: para nubes como Nextcloud, Koofr o pCloud, y discos NAS. Pega la dirección WebDAV que te da tu servicio.",
+                    "WebDAV: for clouds like Nextcloud, Koofr or pCloud, and NAS drives. Paste the WebDAV address your service gives you."),
+                L.t("En Conectar > Red toca el tipo, llena los datos y Guardar. La conexión queda guardada para la próxima vez.", "In Connect > Network tap the type, fill in the details and Save. It stays saved for next time."),
+                L.t("Dentro puedes abrir, descargar, renombrar y borrar. Para subir: toca el botón azul, o copia archivos en Best Files y toca \"Subir aquí\".",
+                    "Inside you can open, download, rename and delete. To upload: tap the blue button, or copy files in Best Files and tap \"Upload here\"."),
+            )) { a.push(NetScreen(a)) },
+        Topic("settings", "settings", 0xFF8B5CF6.toInt(), L.t("Ajustes", "Settings"),
+            L.t("Cambia cómo se ve la app.", "Change how the app looks."),
+            listOf(
+                L.t("Apariencia: claro, oscuro o igual que el teléfono.", "Appearance: light, dark or same as the phone."),
+                L.t("Color: elige el color principal de la app.", "Color: choose the app's main color."),
+                L.t("Idioma: español o inglés.", "Language: Spanish or English."),
+                L.t("Archivos ocultos: los que empiezan con un punto. Normalmente no hace falta verlos.", "Hidden files: those starting with a dot. Usually you don't need to see them."),
+            )) { a.push(SettingsScreen(a)) },
+    )
+
+    init {
+        view.setBackgroundColor(Pal.bg)
+        val outer = a.vbox()
+        val bar = a.hbox().apply { setPadding(6.dp, 6.dp, 6.dp, 6.dp); minimumHeight = 60.dp }
+        bar.addView(a.iconBtn("back") { a.onBackPressed() })
+        bar.addView(a.label(L.t("Guía", "Guide"), 20f, Pal.text, true), lp(0, WRAP, 1f).m(l = 4.dp))
+        outer.addView(bar, lp(MATCH, WRAP))
+        val col = a.vbox().apply { setPadding(16.dp, 0, 16.dp, 30.dp) }
+        val sv = ScrollView(a).apply { addView(col) }
+        outer.addView(sv, lp(MATCH, 0, 1f))
+        view.addView(outer, FrameLayout.LayoutParams(MATCH, MATCH))
+
+        val intro = a.label(L.t("Toca un tema para ver para qué sirve y cómo usarlo paso a paso. Con \"Probar ahora\" vas directo a esa parte de la app.",
+            "Tap a topic to see what it's for and how to use it step by step. \"Try it now\" takes you straight there."), 14.5f, Pal.sub).apply { setLineSpacing(0f, 1.2f); setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom + 4.dp) }
+        col.addView(intro, lp(MATCH, WRAP).m(4.dp, 4.dp, 4.dp, 14.dp))
+        var focusView: View? = null
+        topics().forEachIndexed { i, t ->
+            val card = card(t, t.id == focus)
+            col.addView(card, lp(MATCH, WRAP).m(b = 10.dp))
+            card.popIn(30L * minOf(i, 12), 16f)
+            if (t.id == focus) focusView = card
+        }
+        focusView?.let { f -> sv.post { sv.smoothScrollTo(0, f.top - 8.dp) } }
+    }
+
+    private fun card(t: Topic, open: Boolean): View {
+        val card = a.vbox().apply { background = round(Pal.card, 20f) }
+        val head = a.hbox().apply { setPadding(14.dp, 14.dp, 14.dp, 14.dp); background = ripple(null, 20f) }
+        val ic = FrameLayout(a).apply { background = round(t.color and 0x00FFFFFF or 0x24000000, 12f) }
+        ic.addView(ImageView(a).apply { setImageDrawable(Ic(t.icon, t.color)) }, FrameLayout.LayoutParams(20.dp, 20.dp, Gravity.CENTER))
+        head.addView(ic, lp(40.dp, 40.dp).m(r = 14.dp))
+        head.addView(a.label(t.title, 15.5f, Pal.text, true), lp(0, WRAP, 1f))
+        val chev = ImageView(a).apply { setImageDrawable(Ic("chev", Pal.sub)); rotation = if (open) 90f else 0f }
+        head.addView(chev, lp(18.dp, 18.dp))
+        card.addView(head, lp(MATCH, WRAP))
+
+        val body = a.vbox().apply { setPadding(18.dp, 0, 18.dp, 18.dp); visibility = if (open) View.VISIBLE else View.GONE }
+        val whatBox = a.vbox().apply { background = round(Pal.accentSoft, 14f); setPadding(14.dp, 12.dp, 14.dp, 12.dp) }
+        whatBox.addView(a.label(L.t("¿Para qué sirve?", "What is it for?"), 13f, Pal.accent, true), lp(MATCH, WRAP))
+        whatBox.addView(a.label(t.what, 14.5f, Pal.text).apply { setLineSpacing(0f, 1.2f); setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom + 4.dp) }, lp(MATCH, WRAP).m(t = 6.dp))
+        body.addView(whatBox, lp(MATCH, WRAP))
+        body.addView(a.label(L.t("Cómo se usa", "How to use it"), 13f, Pal.sub, true), lp(MATCH, WRAP).m(t = 16.dp, b = 4.dp))
+        t.steps.forEachIndexed { i, s ->
+            val r = a.hbox().apply { gravity = Gravity.TOP }
+            r.addView(a.label("${i + 1}", 13f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = round(t.color, 12f) }, lp(24.dp, 24.dp).m(r = 12.dp))
+            r.addView(a.label(s, 14.5f, Pal.text).apply { setLineSpacing(0f, 1.2f); setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom + 4.dp) }, lp(0, WRAP, 1f))
+            body.addView(r, lp(MATCH, WRAP).m(t = 10.dp))
+        }
+        t.tryIt?.let { go ->
+            body.addView(a.label(L.t("Probar ahora", "Try it now"), 15f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; setPadding(16.dp, 13.dp, 16.dp, 13.dp)
+                background = ripple(round(Pal.accent, 16f), 16f); setOnClickListener { go() }; press()
+            }, lp(MATCH, WRAP).m(t = 18.dp))
+        }
+        card.addView(body, lp(MATCH, WRAP))
+
+        head.setOnClickListener {
+            val show = body.visibility != View.VISIBLE
+            chev.animate().rotation(if (show) 90f else 0f).setDuration(220).start()
+            if (show) {
+                body.visibility = View.VISIBLE
+                for (i in 0 until body.childCount) {
+                    val c = body.getChildAt(i); c.alpha = 0f; c.translationY = 10f.dp
+                    c.animate().alpha(1f).translationY(0f).setStartDelay(40L * i).setDuration(260).setInterpolator(DecelerateInterpolator(2f)).start()
+                }
+            } else body.visibility = View.GONE
+        }
+        return card
+    }
+}
+
+@Suppress("unused") private fun LinearLayout.n() {}
+@Suppress("unused") private fun File.n() {}

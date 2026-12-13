@@ -44,7 +44,7 @@ class Dlg(val ctx: Context) {
     }
 
     fun title(t: String) = apply { body.addView(ctx.label(t, 19f, Pal.text, true), lp(MATCH, WRAP).m(b = 10.dp)) }
-    fun message(m: String) = apply { body.addView(ctx.label(m, 15f, Pal.sub).apply { setLineSpacing(0f, 1.2f) }, lp(MATCH, WRAP).m(b = 6.dp)) }
+    fun message(m: String) = apply { body.addView(ctx.label(m, 15f, Pal.sub).apply { setLineSpacing(0f, 1.2f); setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom + 4.dp) }, lp(MATCH, WRAP).m(b = 6.dp)) }
     fun add(v: View, params: LinearLayout.LayoutParams = lp(MATCH, WRAP)) = apply { body.addView(v, params) }
     fun scrollable(v: View) = apply {
         body.addView(ScrollView(ctx).apply { addView(v); isVerticalScrollBarEnabled = false }, lp(MATCH, WRAP))

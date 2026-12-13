@@ -286,7 +286,7 @@ class RemoteScreen(a: MainActivity) : Screen(a) {
         steps.forEachIndexed { i, s ->
             val r = a.hbox().apply { gravity = Gravity.TOP }
             r.addView(a.label("${i + 1}", 13f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = round(Pal.accent, 12f) }, lp(24.dp, 24.dp).m(r = 12.dp))
-            r.addView(a.label(s, 14.5f, Pal.text).apply { setLineSpacing(0f, 1.2f) }, lp(0, WRAP, 1f))
+            r.addView(a.label(s, 14.5f, Pal.text).apply { setLineSpacing(0f, 1.2f); setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom + 4.dp) }, lp(0, WRAP, 1f))
             col.addView(r, lp(MATCH, WRAP).m(t = if (i == 0) 22.dp else 12.dp))
         }
         btn.apply { gravity = Gravity.CENTER; setPadding(20.dp, 16.dp, 20.dp, 16.dp); setOnClickListener { if (server == null) start() else stop() }; press() }
