@@ -114,6 +114,23 @@ class Ic(val name: String, var color: Int, private val sw: Float = 1.8f) : Drawa
             "theme" -> { circ(12f, 12f, 8.5f); path(true) { moveTo(12f, 3.5f); arcTo(RectF(3.5f, 3.5f, 20.5f, 20.5f), -90f, 180f); close() } }
             "extract" -> { path { moveTo(12f, 3f); lineTo(20f, 7.5f); lineTo(20f, 16.5f); lineTo(12f, 21f); lineTo(4f, 16.5f); lineTo(4f, 7.5f); close() }; ln(12f, 8f, 12f, 15f); path { moveTo(9f, 12f); lineTo(12f, 15f); lineTo(15f, 12f) } }
             "user" -> { circ(12f, 8f, 4f); path { moveTo(4.5f, 20.5f); quadTo(5f, 14f, 12f, 14f); quadTo(19f, 14f, 19.5f, 20.5f) } }
+            "lock" -> { rr(5f, 10.5f, 19f, 20.5f, 2.2f); path { moveTo(8f, 10.5f); lineTo(8f, 7.5f); quadTo(8f, 3.5f, 12f, 3.5f); quadTo(16f, 3.5f, 16f, 7.5f); lineTo(16f, 10.5f) }; circ(12f, 15.4f, 1.3f, true) }
+            "unlock" -> { rr(5f, 10.5f, 19f, 20.5f, 2.2f); path { moveTo(8f, 10.5f); lineTo(8f, 7.5f); quadTo(8f, 3.5f, 12f, 3.5f); quadTo(15.5f, 3.5f, 15.9f, 6.5f) }; circ(12f, 15.4f, 1.3f, true) }
+            "book" -> {
+                path { moveTo(12f, 6.5f); quadTo(12f, 4.5f, 10f, 4.5f); lineTo(4.5f, 4.5f); lineTo(4.5f, 18f); lineTo(10f, 18f); quadTo(12f, 18f, 12f, 20f); close() }
+                path { moveTo(12f, 6.5f); quadTo(12f, 4.5f, 14f, 4.5f); lineTo(19.5f, 4.5f); lineTo(19.5f, 18f); lineTo(14f, 18f); quadTo(12f, 18f, 12f, 20f) }
+            }
+            "apps" -> { rr(4f, 4f, 10.5f, 10.5f, 2.5f); rr(13.5f, 4f, 20f, 10.5f, 2.5f); rr(4f, 13.5f, 10.5f, 20f, 2.5f); circ(16.75f, 16.75f, 3.25f) }
+            "pc" -> { rr(3f, 4f, 21f, 16f, 2f); ln(9f, 20f, 15f, 20f); ln(12f, 16f, 12f, 20f) }
+            "bluetooth" -> path { moveTo(7f, 7.5f); lineTo(17f, 16.5f); lineTo(12f, 21f); lineTo(12f, 3f); lineTo(17f, 7.5f); lineTo(7f, 16.5f) }
+            "clouddl" -> {
+                path { moveTo(7.5f, 18f); quadTo(3f, 18f, 3f, 14.3f); quadTo(3f, 10.8f, 6.6f, 10.6f); quadTo(7.4f, 5.5f, 12f, 5.5f); quadTo(16.6f, 5.5f, 17.4f, 10.6f); quadTo(21f, 10.8f, 21f, 14.3f); quadTo(21f, 18f, 16.5f, 18f) }
+                ln(12f, 10.5f, 12f, 18.5f); path { moveTo(9.5f, 16f); lineTo(12f, 18.5f); lineTo(14.5f, 16f) }
+            }
+            "star" -> path { moveTo(12f, 3.5f); lineTo(14.6f, 8.9f); lineTo(20.5f, 9.6f); lineTo(16.1f, 13.6f); lineTo(17.3f, 19.5f); lineTo(12f, 16.6f); lineTo(6.7f, 19.5f); lineTo(7.9f, 13.6f); lineTo(3.5f, 9.6f); lineTo(9.4f, 8.9f); close() }
+            "starfill" -> path(true) { moveTo(12f, 3.5f); lineTo(14.6f, 8.9f); lineTo(20.5f, 9.6f); lineTo(16.1f, 13.6f); lineTo(17.3f, 19.5f); lineTo(12f, 16.6f); lineTo(6.7f, 19.5f); lineTo(7.9f, 13.6f); lineTo(3.5f, 9.6f); lineTo(9.4f, 8.9f); close() }
+            "chart" -> { rr(4f, 12f, 8f, 20f, 1.2f); rr(10f, 7f, 14f, 20f, 1.2f); rr(16f, 3.5f, 20f, 20f, 1.2f) }
+            "hidden" -> { path { moveTo(2.5f, 12f); quadTo(12f, 2.5f, 21.5f, 12f); quadTo(12f, 21.5f, 2.5f, 12f); close() }; circ(12f, 12f, 3f); ln(4f, 4f, 20f, 20f) }
             else -> fileShape()
         }
         canvas.restore()

@@ -29,9 +29,11 @@ enum class Cat(val es: String, val en: String, val icon: String, val color: Int)
     VIDEOS("Videos", "Videos", "video", 0xFFE5484D.toInt()),
     AUDIO("Audio", "Audio", "audio", 0xFF9B5CF6.toInt()),
     DOCS("Documentos", "Documents", "doc", 0xFF3D7BFF.toInt()),
+    BOOKS("Libros", "Books", "book", 0xFFD97706.toInt()),
     APKS("APKs", "APKs", "apk", 0xFF16A34A.toInt()),
     ZIPS("Comprimidos", "Archives", "zip", 0xFFF97316.toInt()),
-    DOWNLOADS("Descargas", "Downloads", "download", 0xFF0EA5E9.toInt());
+    DOWNLOADS("Descargas", "Downloads", "download", 0xFF0EA5E9.toInt()),
+    APPS("Apps", "Apps", "apps", 0xFF64748B.toInt());
     val title get() = L.t(es, en)
 }
 
@@ -46,16 +48,17 @@ object Cats {
             Cat.VIDEOS -> "$t=${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO}"
             Cat.AUDIO -> "$t=${MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO}"
             Cat.DOCS -> likeExt(DOC_EXT + listOf("pdf", "txt", "csv", "md"))
+            Cat.BOOKS -> likeExt(BOOK_EXT)
             Cat.APKS -> likeExt(listOf("apk", "apks", "xapk"))
             Cat.ZIPS -> likeExt(ZIP_EXT)
-            Cat.DOWNLOADS -> "1=0"
+            Cat.DOWNLOADS, Cat.APPS -> "1=0"
         }
         return "($base) AND ${MediaStore.Files.FileColumns.DATA} NOT LIKE '%/.BestFilesTrash/%'"
     }
 
     fun query(ctx: Context, c: Cat, limit: Int = Int.MAX_VALUE): List<FItem> {
         val out = ArrayList<FItem>()
-        if (c == Cat.DOWNLOADS) return out
+        if (c == Cat.DOWNLOADS || c == Cat.APPS) return out
         val proj = arrayOf(MediaStore.Files.FileColumns.DATA, MediaStore.Files.FileColumns.SIZE, MediaStore.Files.FileColumns.DATE_MODIFIED)
         try {
             ctx.contentResolver.query(uri, proj, selection(c), null, "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC")?.use { cur ->
@@ -74,6 +77,10 @@ object Cats {
         if (c == Cat.DOWNLOADS) {
             val d = File(Storage.root, "Download")
             return (d.list()?.size ?: 0) to Ops.sizeOf(d)
+        }
+        if (c == Cat.APPS) {
+            val apps = try { ctx.packageManager.getInstalledApplications(0).filter { (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 } } catch (_: Exception) { emptyList() }
+            return apps.size to apps.sumOf { File(it.sourceDir).length() }
         }
         val l = query(ctx, c)
         return l.size to l.sumOf { it.size }
@@ -184,6 +191,19 @@ object Open {
             try { a.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(uri(a, f), "*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), L.t("Abrir con", "Open with"))) }
             catch (_: Exception) { a.toast(L.t("No hay ninguna app para abrir este archivo", "No app can open this file")) }
         }
+    }
+
+    fun bluetooth(a: Activity, files: List<File>) {
+        val fs = files.filter { it.isFile }
+        if (fs.isEmpty()) { a.toast(L.t("Las carpetas no se pueden enviar. Comprímelas en ZIP primero.", "Folders can't be sent. Zip them first.")); return }
+        val uris = ArrayList(fs.map { uri(a, it) })
+        val i = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+        else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        i.type = "*/*"
+        i.clipData = ClipData.newRawUri("", uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        i.setPackage("com.android.bluetooth")
+        try { a.startActivity(i) } catch (_: Exception) { i.setPackage(null); share(a, fs) }
     }
 
     fun share(a: Activity, files: List<File>) {

@@ -29,6 +29,7 @@ sealed class Mode {
     class Category(val cat: Cat) : Mode()
     object Search : Mode()
     object TrashBin : Mode()
+    class Finder(val find: Find) : Mode()
 }
 
 /** Pantalla de archivos: carpetas, categorías, búsqueda y papelera */
@@ -59,7 +60,8 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
     private var renameBtn: View? = null
     private var gen = 0
     private val scrollMemory = HashMap<String, Pair<Int, Int>>()
-    private val adapter = FileAdapter({ it, p -> click(it, p) }, { it, p -> longClick(it, p) }, if (mode is Mode.TrashBin) ::trashSub else if (mode is Mode.Search) ::searchSub else null)
+    private val adapter = FileAdapter({ it, p -> click(it, p) }, { it, p -> longClick(it, p) }, if (mode is Mode.TrashBin) ::trashSub else if (mode is Mode.Search) ::searchSub
+        else if (mode is Mode.Finder && mode.find != Find.RECENT) ::findSub else null)
 
     private val isFolder get() = mode is Mode.Folder
     private val isTrash get() = mode is Mode.TrashBin
@@ -72,9 +74,16 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
     private var grid: Boolean
         get() = when (mode) {
             is Mode.Category -> Prefs.sp.getBoolean("grid_" + mode.cat.name, mode.cat == Cat.IMAGES || mode.cat == Cat.VIDEOS)
+            is Mode.Finder -> Prefs.sp.getBoolean("grid_f_" + mode.find.name, mode.find == Find.HIDDEN)
             else -> Prefs.grid
         }
-        set(v) { if (mode is Mode.Category) Prefs.sp.edit().putBoolean("grid_" + mode.cat.name, v).apply() else Prefs.grid = v }
+        set(v) {
+            when (mode) {
+                is Mode.Category -> Prefs.sp.edit().putBoolean("grid_" + mode.cat.name, v).apply()
+                is Mode.Finder -> Prefs.sp.edit().putBoolean("grid_f_" + mode.find.name, v).apply()
+                else -> Prefs.grid = v
+            }
+        }
 
     init {
         view.setBackgroundColor(Pal.bg)
@@ -136,6 +145,7 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
             is Mode.Category -> loadCategory(true)
             is Mode.TrashBin -> loadTrash(true)
             is Mode.Search -> showEmpty("search", L.t("Escribe para buscar en todo el teléfono", "Type to search your whole phone"))
+            is Mode.Finder -> loadFind(true)
         }
         updatePasteBar()
     }
@@ -158,9 +168,14 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
                             Prefs.hidden = !Prefs.hidden; dir?.let { loadFolder(it, 0) }
                         },
                         PopMenu.Item("selall", L.t("Seleccionar todo", "Select all")) { selectAll() },
+                        PopMenu.Item(if (dir?.let { Favs.has(it) } == true) "starfill" else "star",
+                            if (dir?.let { Favs.has(it) } == true) L.t("Quitar de favoritos", "Remove from favorites") else L.t("Agregar a favoritos", "Add to favorites")) {
+                            dir?.let { d -> if (Favs.has(d)) { Favs.remove(d); Snack.show(view, L.t("Quitada de favoritos", "Removed from favorites")) } else { Favs.add(d); Snack.show(view, L.t("Agregada a favoritos", "Added to favorites")) } }
+                        },
                     ))
                 })
             }
+            is Mode.Finder -> bar.addView(ctx.iconBtn(if (grid) "list" else "grid") { toggleGrid(it as ImageView) })
             is Mode.Category -> {
                 bar.addView(ctx.iconBtn("sort") { sortDialog() })
                 bar.addView(ctx.iconBtn(if (grid) "list" else "grid") { toggleGrid(it as ImageView) })
@@ -177,6 +192,7 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
             is Mode.Category -> mode.cat.title
             is Mode.Search -> L.t("Buscar", "Search")
             is Mode.TrashBin -> L.t("Papelera", "Trash")
+            is Mode.Finder -> mode.find.title
             else -> ""
         }
         if (isTrash) sub.text = L.t("Lo borrado se queda aquí ${Trash.DAYS} días", "Deleted items stay here for ${Trash.DAYS} days")
@@ -308,6 +324,33 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
         }
     }
 
+    private fun loadFind(first: Boolean) {
+        val f = (mode as Mode.Finder).find
+        val g = ++gen
+        if (first) {
+            loading.visibility = View.VISIBLE
+            sub.text = if (f == Find.RECENT) "" else L.t("Buscando en todo el teléfono...", "Searching the whole phone...")
+        }
+        Ops.io.execute {
+            val l = Finder.load(ctx, f) { g != gen }
+            Ops.main.post {
+                if (g != gen) return@post
+                loading.visibility = View.GONE
+                adapter.setItems(l)
+                sub.text = fmtItems(l.size) + "  ·  " + fmtSize(l.sumOf { it.size })
+                if (l.isEmpty()) showEmpty(f.icon, when (f) {
+                    Find.LARGE -> L.t("No hay archivos de más de 10 MB", "No files over 10 MB")
+                    Find.HIDDEN -> L.t("No se encontró multimedia oculta", "No hidden media found")
+                    Find.LOCKED -> L.t("No hay archivos cifrados.\nSelecciona archivos y toca Más > Cifrar.", "No encrypted files.\nSelect files and tap More > Encrypt.")
+                    else -> L.t("No hay archivos recientes", "No recent files")
+                }) else hideEmpty()
+                if (first) rv.scheduleLayoutAnimation()
+            }
+        }
+    }
+
+    private fun findSub(it: FItem): String = fmtSize(it.size) + "  ·  " + searchSub(it)
+
     private fun search(q: String) {
         val g = ++gen
         adapter.setItems(emptyList())
@@ -360,6 +403,8 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
             is Mode.Category -> loadCategory(false)
             is Mode.TrashBin -> loadTrash(false)
             is Mode.Search -> searchField?.let { search(it.text.toString().trim()) }
+            is Mode.Finder -> if (mode.find == Find.RECENT || mode.find == Find.LOCKED) loadFind(false)
+                else { val keep = adapter.items.filter { it.file.exists() }; if (keep.size != adapter.items.size) adapter.setItems(keep) }
         }
     }
 
@@ -406,6 +451,7 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
 
     private fun openFile(it: FItem) {
         when (it.kind) {
+            Kind.LOCKED -> decryptDialog(listOf(it.file))
             Kind.IMAGE, Kind.VIDEO, Kind.AUDIO, Kind.PDF, Kind.TEXT -> ViewerActivity.open(a, it.file)
             Kind.ZIP -> if (extOf(it.name) == "zip") Dlg(ctx).title(it.name).message(fmtSize(it.size))
                 .option("extract", L.t("Extraer aquí", "Extract here")) { extract(it.file) }
@@ -513,6 +559,14 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
         val items = ArrayList<PopMenu.Item>()
         items.add(PopMenu.Item("zip", L.t("Comprimir (ZIP)", "Compress (ZIP)")) { zip() })
         items.add(PopMenu.Item("share", L.t("Compartir", "Share")) { Open.share(a, sel.map { it.file }) })
+        items.add(PopMenu.Item("bluetooth", L.t("Enviar por Bluetooth", "Send via Bluetooth")) { Open.bluetooth(a, sel.map { it.file }) })
+        val locked = sel.filter { it.kind == Kind.LOCKED }
+        if (locked.isNotEmpty() && locked.size == sel.size) items.add(PopMenu.Item("unlock", L.t("Descifrar", "Decrypt")) { decryptDialog(locked.map { it.file }) })
+        else if (locked.isEmpty() && sel.none { it.isDir }) items.add(PopMenu.Item("lock", L.t("Cifrar con contraseña", "Encrypt with password")) { encryptDialog(sel.map { it.file }) })
+        if (sel.size == 1 && sel[0].isDir) items.add(PopMenu.Item("star", if (Favs.has(sel[0].file)) L.t("Quitar de favoritos", "Remove from favorites") else L.t("Agregar a favoritos", "Add to favorites")) {
+            if (Favs.has(sel[0].file)) Favs.remove(sel[0].file) else Favs.add(sel[0].file)
+            exitSelection(); Snack.show(view, L.t("Favoritos actualizados", "Favorites updated"))
+        })
         if (sel.size == 1 && !sel[0].isDir) items.add(PopMenu.Item("open", L.t("Abrir con...", "Open with...")) { Open.with(a, sel[0].file, true) })
         if (sel.size == 1 && extOf(sel[0].name) == "zip") items.add(PopMenu.Item("extract", L.t("Extraer aquí", "Extract here")) { exitSelection(); extract(sel[0].file) })
         if (!isFolder && sel.size == 1) items.add(PopMenu.Item("folder", L.t("Ir a la carpeta", "Go to folder")) {
@@ -710,6 +764,66 @@ class FilesScreen(a: MainActivity, val mode: Mode) : Screen(a) {
     private fun refreshSorted() {
         adapter.setItems(sorted(adapter.items.toList()))
         rv.scheduleLayoutAnimation()
+    }
+
+    // ---------- Cifrado ----------
+    private fun pwField(hint: String) = ctx.inputField("", hint).apply {
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+    }
+
+    private fun encryptDialog(files: List<File>) {
+        val p1 = pwField(L.t("Contraseña", "Password"))
+        val p2 = pwField(L.t("Repite la contraseña", "Repeat password"))
+        val del = ctx.checkRow(L.t("Borrar los originales (quedan solo los cifrados)", "Delete originals (keep only encrypted)"), true)
+        val d = Dlg(ctx).title(L.t("Cifrar ${fmtItems(files.size).lowercase()}", "Encrypt ${fmtItems(files.size)}"))
+            .message(L.t("Si olvidas la contraseña, nadie podrá abrir los archivos. Ni siquiera la app.", "If you forget the password, nobody can open the files. Not even the app."))
+            .add(p1, lp(MATCH, WRAP).m(t = 8.dp)).add(p2, lp(MATCH, WRAP).m(t = 10.dp)).add(del, lp(MATCH, WRAP).m(t = 8.dp))
+        d.btn(L.t("Cancelar", "Cancel"), Pal.sub)
+        d.btn(L.t("Cifrar", "Encrypt"), close = false) {
+            val pw = p1.text.toString()
+            if (pw.length < 4) { p1.error = L.t("Mínimo 4 caracteres", "At least 4 characters"); return@btn }
+            if (pw != p2.text.toString()) { p2.error = L.t("No coinciden", "They don't match"); return@btn }
+            d.dismiss(); exitSelection()
+            val out = ArrayList<File>()
+            Ops.run(a, L.t("Cifrando", "Encrypting"), { job ->
+                job.total = files.sumOf { it.length() }
+                for (f in files) { out.add(Crypt.encrypt(f, pw, job)); if (del.isChecked) f.delete() }
+            }) { err ->
+                Ops.scan(ctx, files + out); refresh()
+                if (err == null) Snack.show(view, L.t("Cifrado: ", "Encrypted: ") + fmtItems(out.size).lowercase())
+                else if (err !is Cancelled) Snack.show(view, L.t("Error: ", "Error: ") + (err.message ?: ""))
+            }
+        }
+        d.show(); p1.requestFocus()
+    }
+
+    private fun decryptDialog(files: List<File>) {
+        val p = pwField(L.t("Contraseña", "Password"))
+        val del = ctx.checkRow(L.t("Quitar la versión cifrada", "Remove the encrypted copy"), true)
+        val d = Dlg(ctx).title(L.t("Descifrar", "Decrypt")).message(if (files.size == 1) files[0].name else fmtItems(files.size))
+            .add(p, lp(MATCH, WRAP).m(t = 8.dp)).add(del, lp(MATCH, WRAP).m(t = 8.dp))
+        d.btn(L.t("Cancelar", "Cancel"), Pal.sub)
+        d.btn(L.t("Descifrar", "Decrypt"), close = false) {
+            val pw = p.text.toString()
+            if (pw.isEmpty()) return@btn
+            d.dismiss(); if (adapter.selecting) exitSelection()
+            val out = ArrayList<File>()
+            Ops.run(a, L.t("Descifrando", "Decrypting"), { job ->
+                for (f in files) { out.add(Crypt.decrypt(f, pw, job)); if (del.isChecked) f.delete() }
+            }) { err ->
+                Ops.scan(ctx, out); refresh()
+                when {
+                    err is Crypt.BadPassword -> { Snack.show(view, L.t("Contraseña incorrecta", "Wrong password")); decryptDialog(files.filter { it.exists() }) }
+                    err == null -> {
+                        val o = out.firstOrNull()
+                        if (out.size == 1 && o != null) Snack.show(view, L.t("Descifrado: ", "Decrypted: ") + o.name, L.t("Abrir", "Open")) { openFile(FItem(o)) }
+                        else Snack.show(view, L.t("Descifrado: ", "Decrypted: ") + fmtItems(out.size).lowercase())
+                    }
+                    err !is Cancelled -> Snack.show(view, L.t("Error: ", "Error: ") + (err.message ?: ""))
+                }
+            }
+        }
+        d.show(); p.requestFocus()
     }
 
     // ---------- Papelera ----------

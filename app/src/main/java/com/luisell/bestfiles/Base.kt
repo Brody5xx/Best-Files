@@ -43,6 +43,8 @@ object Prefs {
         get() = sp.getInt("sortBy", 0); set(v) = sp.edit().putInt("sortBy", v).apply()
     var sortDesc: Boolean
         get() = sp.getBoolean("sortDesc", false); set(v) = sp.edit().putBoolean("sortDesc", v).apply()
+    var accent: Int // color principal elegido
+        get() = sp.getInt("accent", 0); set(v) = sp.edit().putInt("accent", v).apply()
     var grid: Boolean
         get() = sp.getBoolean("grid", false); set(v) = sp.edit().putBoolean("grid", v).apply()
 }
@@ -71,8 +73,11 @@ object Pal {
     val text get() = if (dark) 0xFFF2F4F8.toInt() else 0xFF15181E.toInt()
     val sub get() = if (dark) 0xFF9AA3B2.toInt() else 0xFF6B7280.toInt()
     val line get() = if (dark) 0xFF2A2F3A.toInt() else 0xFFE3E7EE.toInt()
-    val accent get() = if (dark) 0xFF5B8CFF.toInt() else 0xFF3D7BFF.toInt()
-    val accentSoft get() = if (dark) 0x335B8CFF else 0x1F3D7BFF
+    val ACCENTS = intArrayOf(0xFF3D7BFF.toInt(), 0xFF8B5CF6.toInt(), 0xFF10B981.toInt(), 0xFFF97316.toInt(), 0xFFEC4899.toInt(), 0xFF0EA5E9.toInt())
+    private val SECOND = intArrayOf(0xFF6A3DF5.toInt(), 0xFFD946EF.toInt(), 0xFF0EA5E9.toInt(), 0xFFEF4444.toInt(), 0xFF8B5CF6.toInt(), 0xFF3D7BFF.toInt())
+    val accent get() = ACCENTS[Prefs.accent.coerceIn(0, ACCENTS.size - 1)]
+    val accent2 get() = SECOND[Prefs.accent.coerceIn(0, SECOND.size - 1)]
+    val accentSoft get() = (accent and 0x00FFFFFF) or (if (dark) 0x33000000 else 0x1F000000)
     val ripple get() = if (dark) 0x33FFFFFF else 0x1F000000
     const val danger = 0xFFE5484D.toInt()
     const val ok = 0xFF22B07D.toInt()
@@ -89,12 +94,15 @@ enum class Kind(val icon: String, val color: Int) {
     TEXT("text", 0xFF64748B.toInt()),
     APK("apk", 0xFF16A34A.toInt()),
     ZIP("zip", 0xFFF97316.toInt()),
+    BOOK("book", 0xFFD97706.toInt()),
+    LOCKED("lock", 0xFF10B981.toInt()),
     OTHER("file", 0xFF8B95A5.toInt());
 }
 
 val TEXT_EXT = setOf("txt", "md", "json", "xml", "html", "htm", "css", "js", "kt", "java", "py", "csv", "log", "ini",
     "cfg", "conf", "yml", "yaml", "sh", "c", "cpp", "h", "ts", "sql", "gradle", "properties", "srt", "kts")
-val DOC_EXT = setOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "epub")
+val DOC_EXT = setOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf")
+val BOOK_EXT = setOf("epub", "mobi", "azw", "azw3", "fb2", "djvu", "cbz", "cbr")
 val IMG_EXT = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif")
 val VID_EXT = setOf("mp4", "mkv", "webm", "3gp", "mov", "avi", "m4v", "ts")
 val AUD_EXT = setOf("mp3", "m4a", "aac", "wav", "ogg", "opus", "flac", "amr", "mid", "wma")
@@ -105,6 +113,8 @@ fun extOf(name: String) = name.substringAfterLast('.', "").lowercase(Locale.ROOT
 fun kindOf(name: String, isDir: Boolean): Kind {
     if (isDir) return Kind.FOLDER
     val e = extOf(name)
+    if (e == "bfenc") return Kind.LOCKED
+    if (e in BOOK_EXT) return Kind.BOOK
     if (e == "pdf") return Kind.PDF
     if (e == "apk" || e == "apks" || e == "xapk") return Kind.APK
     if (e in ZIP_EXT) return Kind.ZIP

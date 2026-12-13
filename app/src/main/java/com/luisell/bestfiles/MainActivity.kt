@@ -137,7 +137,7 @@ class MainActivity : Activity() {
         host.removeAllViews()
         val col = vbox().apply { gravity = Gravity.CENTER; setPadding(32.dp, 0, 32.dp, 0) }
         val logo = FrameLayout(this).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF4C8DFF.toInt(), 0xFF6A3DF5.toInt())).apply { cornerRadius = 32f.dp }
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Pal.accent, Pal.accent2)).apply { cornerRadius = 32f.dp }
             elevation = 10f.dp
         }
         logo.addView(ImageView(this).apply { setImageDrawable(Ic("folderfill", Color.WHITE)) }, FrameLayout.LayoutParams(58.dp, 58.dp, Gravity.CENTER))
@@ -171,7 +171,9 @@ class HomeScreen(a: MainActivity) : Screen(a) {
     private val recentRow = a.hbox()
     private val recentTitle = a.label(L.t("Recientes", "Recent"), 17f, Pal.text, true)
     private val recentScroll = HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(recentRow); clipToPadding = false }
-    private val trashSub = a.label("", 13f, Pal.sub)
+    private val trashSub = a.label("", 11.5f, Pal.sub, lines = 2)
+    private val lockedSub = a.label(L.t("Con contraseña", "Password protected"), 11.5f, Pal.sub, lines = 2)
+    private val favBox = a.vbox()
 
     init {
         view.setBackgroundColor(Pal.bg)
@@ -197,14 +199,36 @@ class HomeScreen(a: MainActivity) : Screen(a) {
 
         // categorías
         col.addView(section(L.t("Categorías", "Categories")))
-        val cats = Cat.values().toList()
-        var row: LinearLayout? = null
-        cats.forEachIndexed { i, c ->
-            if (i % 3 == 0) { row = a.hbox(); col.addView(row, lp(MATCH, WRAP)) }
-            row!!.addView(catCard(c), lp(0, WRAP, 1f).m(if (i % 3 == 0) 0 else 5.dp, 0, if (i % 3 == 2) 0 else 5.dp, 10.dp))
-        }
-        val extra = 3 - cats.size % 3
-        if (extra in 1..2) repeat(extra) { row!!.addView(View(a), lp(0, 1, 1f).m(l = 5.dp, r = 5.dp)) }
+        grid3(Cat.values().map { catCard(it) })
+
+        // favoritos
+        col.addView(favBox, lp(MATCH, WRAP))
+
+        // herramientas
+        col.addView(section(L.t("Herramientas", "Tools")))
+        val sTools = HashMap<Find, TextView>()
+        val tools = Find.values().map { f ->
+            val s = if (f == Find.LOCKED) lockedSub else a.label(when (f) {
+                Find.RECENT -> L.t("Lo último", "Latest"); Find.LARGE -> L.t("Libera espacio", "Free up space")
+                else -> L.t("Fotos y videos ocultos", "Hidden photos and videos") }, 11.5f, Pal.sub, lines = 2)
+            sTools[f] = s
+            tile(f.icon, f.color, f.title, s) { a.push(FilesScreen(a, Mode.Finder(f))) }
+        } + listOf(
+            tile("clouddl", 0xFF3D7BFF.toInt(), L.t("Descargar", "Download"), a.label(L.t("Desde un enlace", "From a link"), 11.5f, Pal.sub, lines = 2)) { downloadLink() },
+            tile("trash", Pal.danger, L.t("Papelera", "Trash"), trashSub) { a.push(FilesScreen(a, Mode.TrashBin)) },
+        )
+        grid3(tools)
+
+        // conectar
+        col.addView(section(L.t("Conectar", "Connect")))
+        val net = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
+        net.addView(listRow("pc", 0xFF3D7BFF.toInt(), L.t("Acceso desde PC", "PC access"), a.label(L.t("Ver y pasar archivos por Wi-Fi desde el navegador", "Browse and transfer files over Wi-Fi from a browser"), 12.5f, Pal.sub)) { a.push(RemoteScreen(a)) })
+        net.addView(listRow("bluetooth", 0xFF0EA5E9.toInt(), "Bluetooth", a.label(L.t("Enviar archivos a otro teléfono", "Send files to another phone"), 12.5f, Pal.sub)) {
+            Dlg(a).title("Bluetooth").message(L.t("Abre una carpeta, mantén presionado los archivos que quieres enviar y toca Más > Enviar por Bluetooth.",
+                "Open a folder, long-press the files you want to send and tap More > Send via Bluetooth."))
+                .btn(L.t("Abrir almacenamiento", "Open storage")) { a.push(FilesScreen(a, Mode.Folder(Storage.root))) }.show()
+        })
+        col.addView(net, lp(MATCH, WRAP))
 
         // accesos rápidos
         col.addView(section(L.t("Carpetas", "Folders")))
@@ -229,12 +253,6 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         col.addView(rh, lp(MATCH, WRAP).m(t = 22.dp, b = 10.dp, l = 4.dp))
         col.addView(recentScroll, lp(MATCH, WRAP))
 
-        // papelera
-        col.addView(section(L.t("Más", "More")))
-        val more = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
-        more.addView(listRow("trash", Pal.danger, L.t("Papelera", "Trash"), trashSub) { a.push(FilesScreen(a, Mode.TrashBin)) })
-        col.addView(more, lp(MATCH, WRAP))
-
         for (i in 0 until col.childCount) col.getChildAt(i).popIn(40L * minOf(i, 10), 20f)
         load()
     }
@@ -243,22 +261,82 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         layoutParams = lp(MATCH, WRAP).m(4.dp, 22.dp, 0, 10.dp)
     }
 
-    private fun catCard(c: Cat): View {
+    private fun grid3(views: List<View>) {
+        var row: LinearLayout? = null
+        views.forEachIndexed { i, v ->
+            if (i % 3 == 0) { row = a.hbox(); col.addView(row, lp(MATCH, WRAP)) }
+            row!!.addView(v, lp(0, MATCH, 1f).m(if (i % 3 == 0) 0 else 5.dp, 0, if (i % 3 == 2) 0 else 5.dp, 10.dp))
+        }
+        val extra = (3 - views.size % 3) % 3
+        repeat(extra) { row!!.addView(View(a), lp(0, 1, 1f).m(l = 5.dp, r = 5.dp)) }
+    }
+
+    private fun tile(icon: String, color: Int, title: String, s: TextView, onClick: () -> Unit): View {
         val v = a.vbox().apply {
             background = ripple(round(Pal.card, 20f), 20f); setPadding(14.dp, 14.dp, 10.dp, 14.dp)
-            setOnClickListener {
-                if (c == Cat.DOWNLOADS) a.push(FilesScreen(a, Mode.Folder(File(Storage.root, "Download"))))
-                else a.push(FilesScreen(a, Mode.Category(c)))
-            }
+            setOnClickListener { onClick() }
         }.press()
-        val ic = FrameLayout(a).apply { background = round(c.color and 0x00FFFFFF or 0x24000000, 14f) }
-        ic.addView(ImageView(a).apply { setImageDrawable(Ic(c.icon, c.color)) }, FrameLayout.LayoutParams(22.dp, 22.dp, Gravity.CENTER))
+        val ic = FrameLayout(a).apply { background = round(color and 0x00FFFFFF or 0x24000000, 14f) }
+        ic.addView(ImageView(a).apply { setImageDrawable(Ic(icon, color)) }, FrameLayout.LayoutParams(22.dp, 22.dp, Gravity.CENTER))
         v.addView(ic, lp(42.dp, 42.dp))
-        v.addView(a.label(c.title, 14.5f, Pal.text, true, 1), lp(MATCH, WRAP).m(t = 12.dp))
-        val s = a.label("…", 11.5f, Pal.sub, lines = 2)
+        v.addView(a.label(title, 14.5f, Pal.text, true, 1), lp(MATCH, WRAP).m(t = 12.dp))
         v.addView(s, lp(MATCH, WRAP).m(t = 4.dp))
-        catViews[c] = s
         return v
+    }
+
+    private fun catCard(c: Cat): View {
+        val s = a.label("…", 11.5f, Pal.sub, lines = 2)
+        catViews[c] = s
+        return tile(c.icon, c.color, c.title, s) {
+            when (c) {
+                Cat.DOWNLOADS -> a.push(FilesScreen(a, Mode.Folder(File(Storage.root, "Download"))))
+                Cat.APPS -> a.push(AppsScreen(a))
+                else -> a.push(FilesScreen(a, Mode.Category(c)))
+            }
+        }
+    }
+
+    private fun downloadLink() {
+        val et = a.inputField("", "https://...")
+        val clip = (a.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+        if (clip != null && (clip.startsWith("http://") || clip.startsWith("https://"))) et.setText(clip)
+        val d = Dlg(a).title(L.t("Descargar desde un enlace", "Download from a link"))
+            .message(L.t("Pega el enlace del archivo. Se guarda en Descargas.", "Paste the file link. It's saved to Downloads."))
+            .add(et, lp(MATCH, WRAP).m(t = 8.dp))
+        d.btn(L.t("Cancelar", "Cancel"), Pal.sub)
+        d.btn(L.t("Descargar", "Download"), close = false) {
+            val url = et.text.toString().trim()
+            if (!url.startsWith("http://") && !url.startsWith("https://")) { et.error = L.t("Enlace no válido", "Invalid link"); return@btn }
+            d.dismiss()
+            try {
+                val name = android.webkit.URLUtil.guessFileName(url, null, null)
+                val req = android.app.DownloadManager.Request(Uri.parse(url))
+                    .setTitle(name)
+                    .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+                (a.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager).enqueue(req)
+                Snack.show(view, L.t("Descargando $name (mira la notificación)", "Downloading $name (see the notification)"))
+            } catch (e: Exception) { Snack.show(view, L.t("No se pudo descargar", "Couldn't download")) }
+        }
+        d.show(); et.requestFocus()
+    }
+
+    private fun loadFavs() {
+        favBox.removeAllViews()
+        val favs = Favs.list()
+        if (favs.isEmpty()) return
+        favBox.addView(section(L.t("Favoritos", "Favorites")))
+        val card = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
+        for (f in favs) {
+            val r = listRow("starfill", 0xFFF5A524.toInt(), f.name.ifEmpty { f.absolutePath }, a.label(f.absolutePath.removePrefix(Storage.root.absolutePath).ifEmpty { "/" }, 12f, Pal.sub, lines = 1)) {
+                a.push(FilesScreen(a, Mode.Folder(f)))
+            }
+            r.setOnLongClickListener {
+                Dlg(a).title(f.name).btn(L.t("Cancelar", "Cancel"), Pal.sub).btn(L.t("Quitar de favoritos", "Remove from favorites"), Pal.danger) { Favs.remove(f); loadFavs() }.show(); true
+            }
+            card.addView(r)
+        }
+        favBox.addView(card, lp(MATCH, WRAP))
     }
 
     private fun listRow(icon: String, color: Int, title: String, subView: TextView?, onClick: () -> Unit): View {
@@ -282,7 +360,7 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         val fg = if (main) Color.WHITE else Pal.text
         val subC = if (main) 0xD9FFFFFF.toInt() else Pal.sub
         val card = a.vbox().apply {
-            background = ripple(if (main) GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF4C8DFF.toInt(), 0xFF6A3DF5.toInt())).apply { cornerRadius = 24f.dp }
+            background = ripple(if (main) GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Pal.accent, Pal.accent2)).apply { cornerRadius = 24f.dp }
             else round(Pal.card, 24f), 24f)
             setPadding(20.dp, 18.dp, 20.dp, 20.dp)
             if (main) elevation = 6f.dp
@@ -310,13 +388,14 @@ class HomeScreen(a: MainActivity) : Screen(a) {
     }
 
     private fun load() {
+        loadFavs()
         storageBox.removeAllViews()
         storageBox.addView(storageCard(Storage.root, true), lp(MATCH, WRAP))
         for (sd in Storage.others(a)) storageBox.addView(storageCard(sd, false), lp(MATCH, WRAP).m(t = 10.dp))
         Ops.io.execute {
             for (c in Cat.values()) {
                 val (n, s) = Cats.stats(a, c)
-                Ops.main.post { catViews[c]?.let { tv -> countUp(tv, n) { "${fmtItems(it).lowercase()}\n${fmtSize(s)}" } } }
+                Ops.main.post { catViews[c]?.let { tv -> countUp(tv, n) { (if (c == Cat.APPS) (if (it == 1) "1 app" else "$it apps") else fmtItems(it).lowercase()) + "\n${fmtSize(s)}" } } }
             }
         }
         Ops.io.execute {
@@ -374,6 +453,18 @@ class SettingsScreen(a: MainActivity) : Screen(a) {
 
         col.addView(head("theme", L.t("Apariencia", "Appearance")))
         col.addView(chips(listOf(L.t("Como el teléfono", "System"), L.t("Claro", "Light"), L.t("Oscuro", "Dark")), Prefs.theme) { Prefs.theme = it; a.restyle() })
+
+        col.addView(head("star", L.t("Color", "Color")))
+        val colors = a.hbox().apply { background = round(Pal.card, 18f); setPadding(8.dp, 10.dp, 8.dp, 10.dp); gravity = Gravity.CENTER }
+        Pal.ACCENTS.forEachIndexed { i, c ->
+            val dot = FrameLayout(a).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); if (i == Prefs.accent) setStroke(3.dp, Pal.text) }
+                setOnClickListener { if (i != Prefs.accent) { Prefs.accent = i; a.restyle() } }
+            }.press(0.85f)
+            if (i == Prefs.accent) dot.addView(ImageView(a).apply { setImageDrawable(Ic("check", Color.WHITE, 2.6f)) }, FrameLayout.LayoutParams(20.dp, 20.dp, Gravity.CENTER))
+            colors.addView(dot, lp(40.dp, 40.dp).m(l = 6.dp, r = 6.dp))
+        }
+        col.addView(colors, lp(MATCH, WRAP))
 
         col.addView(head("globe", L.t("Idioma", "Language")))
         col.addView(chips(listOf(L.t("Como el teléfono", "System"), "Español", "English"), Prefs.lang) { Prefs.lang = it; a.restyle() })
