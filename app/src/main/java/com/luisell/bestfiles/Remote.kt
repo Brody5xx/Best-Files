@@ -34,6 +34,11 @@ import java.util.zip.ZipOutputStream
 class WebServer(val ctx: Context) {
     val token: String = (1..6).map { "abcdefghjkmnpqrstuvwxyz23456789"[SecureRandom().nextInt(31)] }.joinToString("")
     var port = 0
+    /** Modo "enviar a otro teléfono": solo se ven estos archivos */
+    var shareFiles: List<File>? = null
+    /** Modo "recibir de otro teléfono": solo se puede subir a esta carpeta */
+    var receiveDir: File? = null
+    var onReceived: ((File) -> Unit)? = null
     private var ss: ServerSocket? = null
     private val pool = Executors.newCachedThreadPool()
     @Volatile private var running = false
@@ -105,6 +110,19 @@ class WebServer(val ctx: Context) {
                 val cookieOk = (headers["cookie"] ?: "").contains("bf=$token") || castPath != null
                 if (q["k"] != token && !cookieOk) { text(out, 403, L.t("Acceso denegado. Usa la dirección completa que aparece en la app.", "Access denied. Use the full address shown in the app.")); return }
                 val setCookie = if (!cookieOk) "Set-Cookie: bf=$token; Path=/; HttpOnly\r\n" else ""
+                shareFiles?.let { files ->
+                    when (path) {
+                        "/f" -> files.getOrNull(q["i"]?.toIntOrNull() ?: -1)?.let { send(out, it, headers["range"], q["dl"] == "1", setCookie, method == "HEAD") } ?: text(out, 404, "No")
+                        "/all" -> zipList(out, files)
+                        else -> sharePage(out, files, setCookie)
+                    }
+                    return
+                }
+                receiveDir?.let { rd ->
+                    if (method == "POST" && path == "/up") { upload(inp, headers, rd); redirect(out, "/?ok=1", setCookie) }
+                    else receivePage(out, setCookie, q["ok"] == "1")
+                    return
+                }
                 val target = File(castPath ?: q["p"] ?: Storage.root.absolutePath)
                 if (!allowed(target)) { text(out, 404, "No"); return }
                 when {
@@ -185,7 +203,8 @@ class WebServer(val ctx: Context) {
                 if (l.lowercase().startsWith("content-disposition")) name = Regex("filename=\"([^\"]*)\"").find(l)?.groupValues?.get(1)
             }
             val fname = name?.substringAfterLast('/')?.substringAfterLast('\\')
-            val sink: OutputStream = if (!fname.isNullOrBlank()) BufferedOutputStream(FileOutputStream(Ops.unique(dir, fname)), 256 * 1024) else object : OutputStream() { override fun write(b: Int) {} }
+            val target = if (!fname.isNullOrBlank()) Ops.unique(dir, fname) else null
+            val sink: OutputStream = if (target != null) BufferedOutputStream(FileOutputStream(target), 256 * 1024) else object : OutputStream() { override fun write(b: Int) {} }
             var found = false
             sink.use { os ->
                 var j = 0
@@ -196,10 +215,53 @@ class WebServer(val ctx: Context) {
                     if (by == delim[j]) { j++; if (j == delim.size) { found = true; break } } else os.write(b)
                 }
             }
+            if (target != null) onReceived?.invoke(target)
             if (!found) return
             val a = inp.read(); val b = inp.read()
             if (a == '-'.code && b == '-'.code) return
         }
+    }
+
+    private fun html(o: OutputStream, body: String, cookie: String) {
+        val b = ("<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Best Files</title><style>" +
+            "body{margin:0;font-family:system-ui,Roboto,sans-serif;background:#F4F6FA;color:#15181E}.top{background:linear-gradient(135deg,#4C8DFF,#6A3DF5);color:#fff;padding:26px 22px}" +
+            ".top h1{margin:0;font-size:24px}.top p{margin:6px 0 0;opacity:.9}.wrap{max-width:640px;margin:18px auto;padding:0 14px}.card{background:#fff;border-radius:18px;padding:8px;box-shadow:0 2px 10px #0001}" +
+            ".row{display:flex;align-items:center;gap:12px;padding:12px}.n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.s{color:#6B7280;font-size:13px}" +
+            ".btn{display:inline-block;background:#3D7BFF;color:#fff;border:0;border-radius:14px;padding:12px 18px;font-size:15px;text-decoration:none;cursor:pointer}" +
+            ".big{display:block;text-align:center;margin:14px 0;padding:16px;font-size:17px}input[type=file]{width:100%;padding:18px 0;font-size:16px}.ok{background:#E7F8EF;color:#167A4B;border-radius:14px;padding:14px;margin-bottom:14px}" +
+            "</style></head><body>$body</body></html>").toByteArray()
+        o.write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${b.size}\r\n${cookie}Connection: close\r\n\r\n".toByteArray())
+        o.write(b); o.flush()
+    }
+
+    private fun sharePage(o: OutputStream, files: List<File>, cookie: String) {
+        val sb = StringBuilder("<div class='top'><h1>Best Files</h1><p>${L.t("Te enviaron", "Sent to you")}: ${fmtItems(files.size).lowercase()} · ${fmtSize(files.sumOf { it.length() })}</p></div><div class='wrap'>")
+        if (files.size > 1) sb.append("<a class='btn big' href='/all'>${L.t("Descargar todo (ZIP)", "Download all (ZIP)")}</a>")
+        sb.append("<div class='card'>")
+        files.forEachIndexed { i, f ->
+            sb.append("<div class='row'>$fileSvg<div class='n'>${esc(f.name)}<div class='s'>${fmtSize(f.length())}</div></div><a class='btn' href='/f?i=$i&dl=1'>${L.t("Descargar", "Download")}</a></div>")
+        }
+        sb.append("</div></div>")
+        html(o, sb.toString(), cookie)
+    }
+
+    private fun receivePage(o: OutputStream, cookie: String, ok: Boolean) {
+        val sb = StringBuilder("<div class='top'><h1>Best Files</h1><p>${L.t("Envía archivos a este teléfono", "Send files to this phone")}</p></div><div class='wrap'>")
+        if (ok) sb.append("<div class='ok'>${L.t("Listo, los archivos llegaron. Puedes enviar más.", "Done, the files arrived. You can send more.")}</div>")
+        sb.append("<div class='card' style='padding:18px'><form method='post' enctype='multipart/form-data' action='/up'>")
+        sb.append("<input type='file' name='f' multiple required><button class='btn big' style='width:100%' type='submit'>${L.t("Enviar", "Send")}</button></form></div></div>")
+        html(o, sb.toString(), cookie)
+    }
+
+    private fun zipList(o: OutputStream, files: List<File>) {
+        o.write("HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Disposition: attachment; filename=\"BestFiles.zip\"\r\nConnection: close\r\n\r\n".toByteArray())
+        val zo = ZipOutputStream(o)
+        fun add(f: File, p: String) {
+            if (f.isDirectory) { for (c in f.listFiles() ?: emptyArray()) add(c, "$p/${c.name}") }
+            else { zo.putNextEntry(ZipEntry(p)); FileInputStream(f).use { it.copyTo(zo, 128 * 1024) }; zo.closeEntry() }
+        }
+        for (f in files) add(f, f.name)
+        zo.finish(); o.flush()
     }
 
     private val folderSvg = "<svg viewBox='0 0 24 24' width='26' height='26'><path fill='#F5A524' d='M3 6.5Q3 5 4.5 5h5l2 2h8Q21 7 21 8.5v9Q21 19 19.5 19h-15Q3 19 3 17.5z'/></svg>"

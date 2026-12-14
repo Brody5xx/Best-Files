@@ -30,11 +30,14 @@ sealed class Mode {
     object Search : Mode()
     object TrashBin : Mode()
     class Finder(val find: Find) : Mode()
+    class Items(val title: String, val items: List<FItem>) : Mode()
 }
 
 /** Pantalla de archivos: carpetas, categorías, búsqueda y papelera */
 class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : Screen(a) {
     var other: FilesScreen? = null
+    var tabs: TabsScreen? = null
+    var onDir: ((File) -> Unit)? = null
     private val isVault get() = mode is Mode.Folder && mode.start.absolutePath == Vault.path
     override val view = FrameLayout(a)
     private val ctx = a
@@ -148,6 +151,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             is Mode.TrashBin -> loadTrash(true)
             is Mode.Search -> showEmpty("search", L.t("Escribe para buscar en todo el teléfono", "Type to search your whole phone"))
             is Mode.Finder -> loadFind(true)
+            is Mode.Items -> { adapter.setItems(mode.items); sub.text = fmtItems(mode.items.size) + "  ·  " + fmtSize(mode.items.sumOf { it.size }); rv.scheduleLayoutAnimation() }
         }
         updatePasteBar()
     }
@@ -200,13 +204,14 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
                     PopMenu.Item("trash", L.t("Vaciar papelera", "Empty trash"), Pal.danger) { emptyTrash() },
                 ))
             })
-            is Mode.Search -> {}
+            is Mode.Search, is Mode.Items -> {}
         }
         title.text = when (mode) {
             is Mode.Category -> mode.cat.title
             is Mode.Search -> L.t("Buscar", "Search")
             is Mode.TrashBin -> L.t("Papelera", "Trash")
             is Mode.Finder -> mode.find.title
+            is Mode.Items -> mode.title
             else -> ""
         }
         if (isTrash) sub.text = L.t("Lo borrado se queda aquí ${Trash.DAYS} días", "Deleted items stay here for ${Trash.DAYS} days")
@@ -291,6 +296,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
                 if (g != gen) return@post
                 loading.visibility = View.GONE
                 dir = d
+                onDir?.invoke(d)
                 adapter.setItems(s)
                 val rl = (mode as? Mode.Folder)?.rootLabel
                 title.text = if (rl != null && d.absolutePath == (mode as Mode.Folder).start.absolutePath) rl
@@ -434,6 +440,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             is Mode.Category -> loadCategory(false)
             is Mode.TrashBin -> loadTrash(false)
             is Mode.Search -> searchField?.let { search(it.text.toString().trim()) }
+            is Mode.Items -> { val keep = adapter.items.filter { it.file.exists() }; if (keep.size != adapter.items.size) adapter.setItems(keep); if (keep.isEmpty()) showEmpty("check", L.t("Listo, no queda nada", "Done, nothing left")) }
             is Mode.Finder -> if (mode.find == Find.RECENT || mode.find == Find.LOCKED) loadFind(false)
                 else { val keep = adapter.items.filter { it.file.exists() }; if (keep.size != adapter.items.size) adapter.setItems(keep) }
         }
@@ -625,6 +632,8 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         if (!isFolder && sel.size == 1) items.add(PopMenu.Item("folder", L.t("Ir a la carpeta", "Go to folder")) {
             exitSelection(); sel[0].file.parentFile?.let { a.push(FilesScreen(a, Mode.Folder(it))) }
         })
+        if (sel.size == 1 && sel[0].isDir && tabs != null) items.add(PopMenu.Item("tabs", L.t("Abrir en pestaña nueva", "Open in new tab")) { exitSelection(); tabs?.add(sel[0].file) })
+        items.add(PopMenu.Item("phone", L.t("Enviar a otro teléfono", "Send to another phone")) { exitSelection(); a.push(ShareScreen(a, sel.map { it.file })) })
         items.add(PopMenu.Item("info", L.t("Detalles", "Details")) { details(sel) })
         PopMenu.show(anchor, items)
     }

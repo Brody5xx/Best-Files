@@ -53,9 +53,37 @@ class MainActivity : Activity() {
         try { @Suppress("DEPRECATION") startActivityForResult(i, 77) } catch (_: Exception) { toast(L.t("No se pudo abrir el selector", "Couldn't open the picker")) }
     }
 
+    /** Escanear documentos con la cámara (detecta los bordes solo) y guardar en PDF */
+    fun scanDoc() {
+        val opts = com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(true).setPageLimit(60)
+            .setResultFormats(com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+            .setScannerMode(com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.SCANNER_MODE_FULL).build()
+        com.google.mlkit.vision.documentscanner.GmsDocumentScanning.getClient(opts).getStartScanIntent(this)
+            .addOnSuccessListener { s -> try { startIntentSenderForResult(s, 78, null, 0, 0, 0) } catch (_: Exception) {} }
+            .addOnFailureListener { toast(L.t("El escáner necesita los Servicios de Google Play actualizados", "The scanner needs up-to-date Google Play services")) }
+    }
+
+    private fun saveScan(data: Intent?) {
+        val r = com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult.fromActivityResultIntent(data) ?: return
+        val uri = r.pdf?.uri ?: return
+        val pages = r.pages?.size ?: 0
+        val def = L.t("Escaneo ", "Scan ") + java.text.SimpleDateFormat("yyyy-MM-dd HH.mm", java.util.Locale.US).format(java.util.Date())
+        askName(L.t("Guardar escaneo", "Save scan"), def, L.t("Guardar", "Save"), false) { n ->
+            val dir = File(Storage.root, "Documents/Escaneos").apply { mkdirs() }
+            val f = Ops.unique(dir, if (n.lowercase().endsWith(".pdf")) n else "$n.pdf")
+            try { contentResolver.openInputStream(uri)?.use { i -> f.outputStream().use { o -> i.copyTo(o) } } } catch (e: Exception) { toast(e.message ?: "Error"); return@askName }
+            Ops.scan(this, listOf(f))
+            (stack.lastOrNull()?.view as? android.view.ViewGroup)?.let { root ->
+                Snack.show(root, L.t("PDF guardado ($pages pág.) en Documents/Escaneos", "PDF saved ($pages pages) in Documents/Escaneos"), L.t("Abrir", "Open")) { ViewerActivity.open(this, f) }
+            }
+        }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 78 && resultCode == RESULT_OK) { saveScan(data); return }
         if (requestCode != 77 || resultCode != RESULT_OK || data == null) return
         val out = ArrayList<Uri>()
         data.clipData?.let { c -> for (i in 0 until c.itemCount) out.add(c.getItemAt(i).uri) } ?: data.data?.let { out.add(it) }
@@ -255,6 +283,8 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         } + listOf(
             tile("clouddl", 0xFF3D7BFF.toInt(), L.t("Descargar", "Download"), a.label(L.t("Desde un enlace", "From a link"), 11.5f, Pal.sub, lines = 2)) { downloadLink() },
             tile("trash", Pal.danger, L.t("Papelera", "Trash"), trashSub) { a.push(FilesScreen(a, Mode.TrashBin)) },
+            tile("broom", 0xFF22B07D.toInt(), L.t("Limpiador", "Cleaner"), a.label(L.t("Libera espacio con un toque", "Free space in one tap"), 11.5f, Pal.sub, lines = 2)) { a.push(CleanerScreen(a)) },
+            tile("scan", 0xFFEF4444.toInt(), L.t("Escanear", "Scan"), a.label(L.t("Papel a PDF con la cámara", "Paper to PDF with the camera"), 11.5f, Pal.sub, lines = 2)) { a.scanDoc() },
             tile("chart", 0xFF0EA5E9.toInt(), L.t("Espacio", "Space"), a.label(L.t("Qué ocupa más", "What uses most"), 11.5f, Pal.sub, lines = 2)) { a.push(AnalyzerScreen(a, Storage.root)) },
             tile("finger", 0xFF8B5CF6.toInt(), L.t("Bóveda", "Vault"), a.label(L.t("Carpeta secreta", "Secret folder"), 11.5f, Pal.sub, lines = 2)) { Vault.open(a) },
             tile("dual", 0xFF14B8A6.toInt(), L.t("Doble panel", "Dual pane"), a.label(L.t("Dos carpetas a la vez", "Two folders at once"), 11.5f, Pal.sub, lines = 2)) { a.push(DualScreen(a, Storage.root, File(Storage.root, "Download").let { if (it.isDirectory) it else Storage.root })) },
@@ -266,6 +296,17 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         val net = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
         net.addView(listRow("pc", 0xFF3D7BFF.toInt(), L.t("Acceso desde PC", "PC access"), a.label(L.t("Ver y pasar archivos por Wi-Fi desde el navegador", "Browse and transfer files over Wi-Fi from a browser"), 12.5f, Pal.sub)) { a.push(RemoteScreen(a)) })
         net.addView(listRow("lan", 0xFF10B981.toInt(), L.t("Red: LAN, FTP y WebDAV", "Network: LAN, FTP and WebDAV"), a.label(L.t("Abrir archivos de una PC, servidor o nube", "Open files from a PC, server or cloud"), 12.5f, Pal.sub)) { a.push(NetScreen(a)) })
+        net.addView(listRow("phone", 0xFF22B07D.toInt(), L.t("Pasar a otro teléfono", "Send to another phone"), a.label(L.t("Enviar o recibir por Wi-Fi con un código QR", "Send or receive over Wi-Fi with a QR code"), 12.5f, Pal.sub)) {
+            Dlg(a).title(L.t("Pasar a otro teléfono", "Send to another phone"))
+                .message(L.t("El otro teléfono no necesita Best Files. Solo tiene que escanear un código QR con la cámara.", "The other phone doesn't need Best Files. It just scans a QR code with its camera."))
+                .option("upload", L.t("Enviar archivos", "Send files")) {
+                    Dlg(a).title(L.t("Enviar archivos", "Send files")).message(L.t("Abre una carpeta, selecciona los archivos y toca Más > Enviar a otro teléfono.", "Open a folder, select the files and tap More > Send to another phone."))
+                        .btn(L.t("Elegir del teléfono", "Pick from phone"), Pal.sub) { a.pickFiles { uris -> sendUris(uris) } }
+                        .btn(L.t("Abrir almacenamiento", "Open storage")) { a.push(TabsScreen(a, Storage.root)) }.show()
+                }
+                .option("download", L.t("Recibir archivos", "Receive files")) { a.push(ShareScreen(a, null)) }
+                .btn(L.t("Cerrar", "Close"), Pal.sub).show()
+        })
         net.addView(listRow("remote", 0xFFF97316.toInt(), L.t("Control de TV", "TV control"), a.label(L.t("Android TV, Google TV, Fire TV: control, instalar APK, archivos", "Android TV, Google TV, Fire TV: remote, install APKs, files"), 12.5f, Pal.sub)) { a.push(TvScreen(a)) })
         net.addView(listRow("tv", 0xFF8B5CF6.toInt(), L.t("Conectar a la TV", "Connect to TV"), a.label(L.t("Ver fotos, videos y música en la televisión", "Show photos, videos and music on the TV"), 12.5f, Pal.sub)) {
             Dlg(a).title(L.t("Conectar a la TV", "Connect to TV")).message(L.t("Abre una foto, un video o una canción y toca el botón de la TV arriba. También puedes seleccionar el archivo y tocar Más > Ver en la TV.\n\nLa TV debe estar encendida y en el mismo Wi-Fi.",
@@ -371,6 +412,19 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         d.show(); et.requestFocus()
     }
 
+    private fun sendUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val dir = File(a.cacheDir, "enviar").apply { deleteRecursively(); mkdirs() }
+        val out = ArrayList<File>()
+        Ops.run(a, L.t("Preparando", "Preparing"), {
+            for (u in uris) {
+                var name = "archivo"
+                a.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) name = it.getString(0) ?: name }
+                val f = Ops.unique(dir, name); a.contentResolver.openInputStream(u)?.use { i -> f.outputStream().use { o -> i.copyTo(o) } }; out.add(f)
+            }
+        }) { err -> if (err == null) a.push(ShareScreen(a, out)) }
+    }
+
     private fun loadFavs() {
         favBox.removeAllViews()
         val favs = Favs.list()
@@ -414,7 +468,7 @@ class HomeScreen(a: MainActivity) : Screen(a) {
             else round(Pal.card, 24f), 24f)
             setPadding(20.dp, 18.dp, 20.dp, 20.dp)
             if (main) elevation = 6f.dp
-            setOnClickListener { a.push(FilesScreen(a, Mode.Folder(root))) }
+            setOnClickListener { a.push(TabsScreen(a, root)) }
         }.press(0.97f)
         val top = a.hbox()
         top.addView(ImageView(a).apply { setImageDrawable(Ic(if (main) "phone" else "sd", fg)) }, lp(22.dp, 22.dp).m(r = 10.dp))

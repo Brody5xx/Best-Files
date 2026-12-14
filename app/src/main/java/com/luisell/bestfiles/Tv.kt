@@ -35,7 +35,7 @@ import java.util.concurrent.Executors
 
 /** Conexión con la TV por depuración ADB (Android TV, Google TV, Fire TV) */
 object Adb {
-    class Device(val name: String, val host: String, val port: Int = 5555)
+    class Device(val name: String, val host: String, val port: Int = 5555, val tls: Boolean = false)
 
     @Volatile var dadb: Dadb? = null
     @Volatile var device: Device? = null
@@ -54,13 +54,37 @@ object Adb {
         val d = Dadb.create(host, port, keys(c), 8000, 0)
         val r = d.shell("echo ok")
         if (!r.allOutput.contains("ok")) { d.close(); throw IOException("TV") }
+        return finish(d, host, port, false)
+    }
+
+    private fun finish(d: Dadb, host: String, port: Int, tls: Boolean): Device {
         val name = d.shell("settings get global device_name").output.trim().takeIf { it.isNotEmpty() && it != "null" }
             ?: d.shell("getprop ro.product.model").output.trim().ifEmpty { host }
         dadb = d
-        val dev = Device(name, host, port)
+        val dev = Device(name, host, port, tls)
         device = dev
         save(dev)
         return dev
+    }
+
+    /** Android 11+: empareja con el código de 6 números y conecta */
+    fun pairAndConnect(c: Context, host: String, pairPort: Int, code: String, connectPort: Int?): Device {
+        disconnect()
+        val m = TlsManager(c)
+        if (!m.pair(host, pairPort, code)) throw IOException(L.t("El código no funcionó. Pide uno nuevo en la TV.", "The code didn't work. Get a new one on the TV."))
+        return connectTls(c, host, connectPort, m)
+    }
+
+    /** Conecta por la vía nueva (ya emparejado antes) */
+    fun connectTls(c: Context, host: String, port: Int?, m0: TlsManager? = null): Device {
+        disconnect()
+        val m = m0 ?: TlsManager(c)
+        m.setHostAddress(host)
+        val ok = if (port != null && port > 0) m.connect(host, port) else m.autoConnect(c.applicationContext, 15000)
+        if (!ok) throw IOException(L.t("No se encontró el puerto de conexión. Escríbelo (sale en Depuración inalámbrica: IP:puerto).", "Connection port not found. Type it (shown in Wireless debugging: IP:port)."))
+        val d = TlsDadb(m)
+        if (!d.shell("echo ok").allOutput.contains("ok")) { d.close(); throw IOException("TV") }
+        return finish(d, host, port ?: 0, true)
     }
 
     fun disconnect() { try { dadb?.close() } catch (_: Exception) {}; dadb = null }
@@ -76,17 +100,17 @@ object Adb {
 
     // ----- dispositivos guardados -----
     fun saved(): List<Device> = try {
-        JSONArray(Prefs.sp.getString("tvs", "[]")).let { a -> (0 until a.length()).map { a.getJSONObject(it).let { o -> Device(o.getString("name"), o.getString("host"), o.optInt("port", 5555)) } } }
+        JSONArray(Prefs.sp.getString("tvs", "[]")).let { a -> (0 until a.length()).map { a.getJSONObject(it).let { o -> Device(o.getString("name"), o.getString("host"), o.optInt("port", 5555), o.optBoolean("tls")) } } }
     } catch (_: Exception) { emptyList() }
 
     private fun save(d: Device) {
         val l = listOf(d) + saved().filter { it.host != d.host }
-        val a = JSONArray(); l.take(10).forEach { a.put(JSONObject().put("name", it.name).put("host", it.host).put("port", it.port)) }
+        val a = JSONArray(); l.take(10).forEach { a.put(JSONObject().put("name", it.name).put("host", it.host).put("port", it.port).put("tls", it.tls)) }
         Prefs.sp.edit().putString("tvs", a.toString()).apply()
     }
 
     fun forget(d: Device) {
-        val a = JSONArray(); saved().filter { it.host != d.host }.forEach { a.put(JSONObject().put("name", it.name).put("host", it.host).put("port", it.port)) }
+        val a = JSONArray(); saved().filter { it.host != d.host }.forEach { a.put(JSONObject().put("name", it.name).put("host", it.host).put("port", it.port).put("tls", it.tls)) }
         Prefs.sp.edit().putString("tvs", a.toString()).apply()
     }
 
@@ -255,7 +279,7 @@ class TvScreen(a: MainActivity) : Screen(a) {
             val b = a.label(if (Adb.connected) L.t("Desconectar", "Disconnect") else L.t("Conectar", "Connect"), 15f, if (Adb.connected) Color.WHITE else Pal.accent, true).apply {
                 gravity = Gravity.CENTER; setPadding(16.dp, 13.dp, 16.dp, 13.dp)
                 background = ripple(if (Adb.connected) round(0x33FFFFFF, 18f) else round(Color.WHITE, 18f), 18f)
-                setOnClickListener { if (Adb.connected) { Ops.io.execute { Adb.disconnect() }; Adb.device = null; build() } else connect(dev.host) }
+                setOnClickListener { if (Adb.connected) { Ops.io.execute { Adb.disconnect() }; Adb.device = null; build() } else connect(dev.host, dev.port, dev.tls) }
                 press()
             }
             card.addView(b, lp(MATCH, WRAP).m(t = 18.dp))
@@ -270,7 +294,7 @@ class TvScreen(a: MainActivity) : Screen(a) {
         if (saved.isNotEmpty()) {
             col.addView(section(L.t("Guardados", "Saved")))
             val card = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
-            for (d in saved) card.addView(devRow(d.name, d.host) { connect(d.host) }.apply {
+            for (d in saved) card.addView(devRow(d.name, d.host + if (d.tls) L.t("  ·  con código", "  ·  paired") else "") { connect(d.host, d.port, d.tls) }.apply {
                 setOnLongClickListener { Dlg(a).title(d.name).btn(L.t("Cancelar", "Cancel"), Pal.sub).btn(L.t("Olvidar", "Forget"), Pal.danger) { Adb.forget(d); build() }.show(); true }
             })
             col.addView(card, lp(MATCH, WRAP))
@@ -288,6 +312,10 @@ class TvScreen(a: MainActivity) : Screen(a) {
             gravity = Gravity.CENTER; setPadding(16.dp, 14.dp, 16.dp, 14.dp)
             background = ripple(round(Pal.accent, 18f), 18f); setOnClickListener { askIp() }; press()
         }, lp(MATCH, WRAP).m(t = 14.dp))
+        col.addView(a.label(L.t("Emparejar con código", "Pair with code"), 15f, Pal.accent, true).apply {
+            gravity = Gravity.CENTER; setPadding(16.dp, 14.dp, 16.dp, 14.dp)
+            background = ripple(round(Pal.accentSoft, 18f), 18f); setOnClickListener { pairDialog() }; press()
+        }, lp(MATCH, WRAP).m(t = 10.dp))
         col.addView(a.label(L.t("¿No aparece tu TV? Primero activa la \"Depuración\" en la TV. Toca el signo ? arriba para ver cómo, paso a paso.",
             "Your TV doesn't show up? First turn on \"Debugging\" on the TV. Tap the ? above to see how, step by step."), 13.5f, Pal.sub).apply { setLineSpacing(0f, 1.2f); setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom + 4.dp) }, lp(MATCH, WRAP).m(4.dp, 14.dp, 4.dp, 0))
         if (scanning) return
@@ -338,7 +366,52 @@ class TvScreen(a: MainActivity) : Screen(a) {
         d.show(); et.requestFocus()
     }
 
-    private fun connect(host: String, port: Int = 5555) {
+    private fun pairDialog() {
+        val hp = a.inputField("", L.t("IP y puerto (ej. 192.168.1.50:37123)", "IP and port (e.g. 192.168.1.50:37123)")).apply { inputType = android.text.InputType.TYPE_CLASS_TEXT }
+        val code = a.inputField("", L.t("Código de 6 números", "6-digit code")).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
+        val cport = a.inputField("", L.t("Puerto de conexión (opcional)", "Connection port (optional)")).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
+        val d = Dlg(a).title(L.t("Emparejar con código", "Pair with code"))
+            .message(L.t("Para Google TV nuevas y Android 11 o más nuevo.\n\nEn la TV: Opciones de desarrollador > Depuración inalámbrica > Vincular dispositivo con código. Escribe aquí la IP:puerto y el código que salen en la TV.",
+                "For newer Google TVs and Android 11+.\n\nOn the TV: Developer options > Wireless debugging > Pair device with pairing code. Type here the IP:port and code shown on the TV."))
+            .add(hp, lp(MATCH, WRAP).m(t = 8.dp)).add(code, lp(MATCH, WRAP).m(t = 10.dp)).add(cport, lp(MATCH, WRAP).m(t = 10.dp))
+            .add(a.label(L.t("El puerto de conexión sale en la pantalla principal de Depuración inalámbrica (IP:puerto). Si lo dejas vacío, la app lo busca sola.",
+                "The connection port is on the main Wireless debugging screen (IP:port). If empty, the app looks for it."), 12f, Pal.sub), lp(MATCH, WRAP).m(t = 6.dp))
+        d.btn(L.t("Cancelar", "Cancel"), Pal.sub)
+        d.btn(L.t("Emparejar", "Pair"), close = false) {
+            val t = hp.text.toString().trim()
+            val host = t.substringBefore(':'); val pp = t.substringAfter(':', "").toIntOrNull()
+            if (host.isEmpty() || pp == null) { hp.error = L.t("Escribe IP:puerto", "Type IP:port"); return@btn }
+            if (code.text.length != 6) { code.error = L.t("Son 6 números", "It's 6 digits"); return@btn }
+            d.dismiss()
+            val cp = cport.text.toString().toIntOrNull()
+            busy(L.t("Emparejando...", "Pairing..."), L.t("Espera unos segundos.", "Wait a few seconds.")) { Adb.pairAndConnect(a, host, pp, code.text.toString(), cp) }
+        }
+        d.show(); hp.requestFocus()
+    }
+
+    private fun busy(title: String, msg: String, work: () -> Adb.Device) {
+        val wait = Dlg(a).title(title)
+        wait.add(ProgressBar(a).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Pal.accent) }, lp(MATCH, 40.dp).m(t = 4.dp, b = 8.dp))
+        wait.message(msg)
+        wait.d.setCancelable(false)
+        wait.show()
+        Ops.io.execute {
+            try {
+                val dev = work()
+                Ops.main.post { wait.dismiss(); build(); Snack.show(view, L.t("Conectado a ", "Connected to ") + dev.name) }
+            } catch (e: Throwable) {
+                Ops.main.post {
+                    wait.dismiss()
+                    Dlg(a).title(L.t("No se pudo conectar", "Couldn't connect")).message((e.message ?: e.javaClass.simpleName) +
+                        L.t("\n\nRevisa que la TV esté en el mismo Wi-Fi y que la Depuración inalámbrica siga activada.", "\n\nCheck the TV is on the same Wi-Fi and Wireless debugging is still on."))
+                        .btn(L.t("Cerrar", "Close")).show()
+                }
+            }
+        }
+    }
+
+    private fun connect(host: String, port: Int = 5555, tls: Boolean = false) {
+        if (tls) { busy(L.t("Conectando...", "Connecting..."), L.t("Conectando con la TV emparejada.", "Connecting to the paired TV.")) { Adb.connectTls(a, host, port.takeIf { it > 0 }) }; return }
         val wait = Dlg(a).title(L.t("Conectando...", "Connecting..."))
         val spin = ProgressBar(a).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Pal.accent) }
         wait.add(spin, lp(MATCH, 40.dp).m(t = 4.dp, b = 8.dp))
@@ -689,63 +762,6 @@ class TvAppsScreen(a: MainActivity) : Screen(a) {
     }
 
     override fun resume() {}
-}
-
-// =================== VER PANTALLA ===================
-class MirrorScreen(a: MainActivity) : Screen(a) {
-    override val view = FrameLayout(a).apply { setBackgroundColor(Color.BLACK) }
-    private val img = ImageView(a).apply { scaleType = ImageView.ScaleType.FIT_CENTER; adjustViewBounds = true }
-    @Volatile private var running = true
-    private var devW = 1920; private var devH = 1080
-    private val info = a.label(L.t("Conectando con la pantalla...", "Connecting to the screen..."), 13f, Color.WHITE)
-
-    init {
-        a.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val col = a.vbox()
-        val bar = a.hbox().apply { setPadding(6.dp, 6.dp, 6.dp, 6.dp); minimumHeight = 60.dp }
-        bar.addView(a.iconBtn("back", Color.WHITE) { a.onBackPressed() })
-        bar.addView(a.label(L.t("Pantalla de la TV", "TV screen"), 18f, Color.WHITE, true), lp(0, WRAP, 1f).m(l = 4.dp))
-        col.addView(bar, lp(MATCH, WRAP))
-        val box = FrameLayout(a)
-        box.addView(img, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER))
-        col.addView(box, lp(MATCH, 0, 1f))
-        col.addView(info.apply { setPadding(16.dp, 8.dp, 16.dp, 8.dp); gravity = Gravity.CENTER }, lp(MATCH, WRAP))
-        // botones rápidos
-        val keys = a.hbox().apply { gravity = Gravity.CENTER; setPadding(0, 6.dp, 0, 18.dp) }
-        for ((ic, code) in listOf("back" to 4, "home" to 3, "voldown" to 25, "volup" to 24, "play" to 85)) keys.addView(a.iconBtn(ic, Color.WHITE, 52, 13) { Adb.key(code) })
-        col.addView(keys, lp(MATCH, WRAP))
-        view.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
-        img.setOnTouchListener { v, e ->
-            if (e.actionMasked == MotionEvent.ACTION_UP && img.drawable != null) {
-                val x = (e.x / v.width * devW).toInt(); val y = (e.y / v.height * devH).toInt()
-                Adb.ex.execute { try { Adb.sh("input tap $x $y") } catch (_: Exception) {} }
-                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            }
-            true
-        }
-        Thread { loop() }.start()
-    }
-
-    private fun loop() {
-        try {
-            Adb.sh("wm size").let { s -> Regex("(\\d+)x(\\d+)").findAll(s).lastOrNull()?.let { devW = it.groupValues[1].toInt(); devH = it.groupValues[2].toInt() } }
-        } catch (_: Exception) {}
-        var frames = 0; val t0 = System.currentTimeMillis()
-        while (running) {
-            try {
-                val bytes = Adb.require().open("exec:screencap -p").use { it.source.readByteArray() }
-                val bm = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 2 }) ?: continue
-                frames++
-                val fps = frames * 1000f / (System.currentTimeMillis() - t0).coerceAtLeast(1)
-                Ops.main.post { img.setImageBitmap(bm); info.text = L.t("Toca la imagen para tocar la TV  ·  %.1f imágenes/seg".format(fps), "Tap the image to tap the TV  ·  %.1f fps".format(fps)) }
-            } catch (e: Exception) {
-                Ops.main.post { info.text = L.t("Se perdió la conexión", "Connection lost") }
-                break
-            }
-        }
-    }
-
-    override fun back(): Boolean { running = false; a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); return false }
 }
 
 @Suppress("unused") private fun TextView.n() {}

@@ -80,6 +80,13 @@ dependencies {
     implementation("com.github.junrar:junrar:7.5.5")
     // Control de TV por depuración ADB (Wi-Fi)
     implementation("dev.mobile:dadb:1.2.10")
+    // Emparejar con código (Depuración inalámbrica, Android 11+)
+    implementation("com.github.MuntashirAkon:libadb-android:3.1.1") { exclude(group = "org.bouncycastle") }
+    implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.78.1")
+    // Escanear documentos (cámara -> PDF) y códigos QR
+    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
+    implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.13")
 }

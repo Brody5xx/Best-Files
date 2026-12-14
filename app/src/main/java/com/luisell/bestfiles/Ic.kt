@@ -154,6 +154,9 @@ class Ic(val name: String, var color: Int, private val sw: Float = 1.8f) : Drawa
                 }
             }
             "backspace" -> { path { moveTo(8f, 5.5f); lineTo(20f, 5.5f); quadTo(21.5f, 5.5f, 21.5f, 7f); lineTo(21.5f, 17f); quadTo(21.5f, 18.5f, 20f, 18.5f); lineTo(8f, 18.5f); lineTo(2.5f, 12f); close() }; ln(11.5f, 9.5f, 16.5f, 14.5f); ln(16.5f, 9.5f, 11.5f, 14.5f) }
+            "tabs" -> { rr(3f, 7f, 21f, 20f, 2.2f); path { moveTo(3f, 9f); lineTo(3f, 5.5f); quadTo(3f, 4f, 4.5f, 4f); lineTo(9.5f, 4f); quadTo(11f, 4f, 11f, 5.5f); lineTo(11f, 7f) } }
+            "scan" -> { path { moveTo(4f, 8f); lineTo(4f, 5f); quadTo(4f, 4f, 5f, 4f); lineTo(8f, 4f) }; path { moveTo(16f, 4f); lineTo(19f, 4f); quadTo(20f, 4f, 20f, 5f); lineTo(20f, 8f) }; path { moveTo(20f, 16f); lineTo(20f, 19f); quadTo(20f, 20f, 19f, 20f); lineTo(16f, 20f) }; path { moveTo(8f, 20f); lineTo(5f, 20f); quadTo(4f, 20f, 4f, 19f); lineTo(4f, 16f) }; ln(7f, 12f, 17f, 12f) }
+            "qr" -> { rr(4f, 4f, 10f, 10f, 1f); rr(14f, 4f, 20f, 10f, 1f); rr(4f, 14f, 10f, 20f, 1f); rr(6.3f, 6.3f, 7.7f, 7.7f, 0.3f, true); rr(16.3f, 6.3f, 17.7f, 7.7f, 0.3f, true); rr(6.3f, 16.3f, 7.7f, 17.7f, 0.3f, true); ln(14f, 14f, 14f, 16f); ln(17f, 14f, 20f, 14f); ln(14f, 19.5f, 20f, 19.5f); ln(17f, 17f, 17f, 19.5f) }
             else -> fileShape()
         }
         canvas.restore()
