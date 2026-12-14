@@ -152,7 +152,6 @@ class GuideScreen(a: MainActivity, private val focus: String? = null) : Screen(a
             L.t("Controla tu TV desde el teléfono por Wi-Fi, sin instalar nada en la TV: control remoto, instalar APK, pasar y sacar archivos, manejar apps, capturas, grabar y ver la pantalla.",
                 "Control your TV from the phone over Wi-Fi without installing anything on the TV: remote, install APKs, move files, manage apps, screenshots, record and view the screen."),
             listOf(
-                L.t("Modo Ratón: aparece una flechita en la TV que mueves con el dedo y sirve en cualquier app. La primera vez la app instala un ayudante pequeño en la TV, solo.", "Mouse mode: an arrow appears on the TV that you move with your finger and works in any app. The first time the app installs a small helper on the TV by itself."),
                 L.t("PRIMERO, en la TV activa las opciones de desarrollador (solo una vez):", "FIRST, turn on developer options on the TV (only once):"),
                 L.t("Fire TV / Fire Stick: Ajustes > Mi Fire TV > Acerca de > toca 7 veces el nombre del dispositivo. Luego Mi Fire TV > Opciones de desarrollador > Depuración ADB: Activado.",
                     "Fire TV / Fire Stick: Settings > My Fire TV > About > press the device name 7 times. Then My Fire TV > Developer options > ADB debugging: ON."),
@@ -176,6 +175,7 @@ class GuideScreen(a: MainActivity, private val focus: String? = null) : Screen(a
                 L.t("Ver pantalla: ves la TV en vivo en el teléfono. Toca la imagen para tocar la TV y desliza para deslizar.", "View screen: see the TV live on the phone. Tap the image to tap the TV and swipe to swipe."),
                 L.t("Google TV nueva (Android 11+): si no aparece en la lista, usa \"Emparejar con código\": en la TV ve a Opciones de desarrollador > Depuración inalámbrica > Vincular con código, y escribe la IP:puerto y el código en Best Files.",
                     "Newer Google TV (Android 11+): if it's not on the list, use \"Pair with code\": on the TV go to Developer options > Wireless debugging > Pair with code, and type the IP:port and code in Best Files."),
+                L.t("Modo Ratón: aparece una flechita en la TV que mueves con el dedo y sirve en cualquier app. La primera vez la app instala un ayudante pequeño en la TV, solo.", "Mouse mode: an arrow appears on the TV that you move with your finger and works in any app. The first time the app installs a small helper on the TV by itself."),
             )) { a.push(TvScreen(a)) },
         Topic("cleaner", "broom", 0xFF22B07D.toInt(), L.t("Limpiador", "Cleaner"),
             L.t("Con un solo toque junta todo lo que se puede borrar para liberar espacio: basura, APKs que ya instalaste, copias repetidas, descargas viejas y carpetas vacías.",
