@@ -655,7 +655,28 @@ class TvAppsScreen(a: MainActivity) : Screen(a) {
         load()
     }
 
-    private fun nice(pkg: String) = pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+    private val labels = HashMap<String, String>()
+    private val views = HashMap<String, Triple<ImageView, ImageView, TextView>>()
+    @Volatile private var iconGen = 0
+
+    private fun nice(pkg: String) = labels[pkg]?.takeIf { it.isNotBlank() } ?: pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+
+    /** Trae los íconos y nombres reales uno por uno (se guardan para la próxima vez) */
+    private fun loadIcons(pkgs: List<String>, disabled: Set<String>) {
+        val g = ++iconGen
+        Thread {
+            for (p in pkgs) {
+                if (g != iconGen || view.parent == null && !view.isAttachedToWindow) break
+                val info = try { TvIcons.get(a, p) } catch (_: Exception) { null } ?: continue
+                Ops.main.post {
+                    if (info.label.isNotBlank()) labels[p] = info.label
+                    val (small, big, name) = views[p] ?: return@post
+                    if (info.label.isNotBlank()) name.text = info.label + if (p in disabled) L.t("  (deshabilitada)", "  (disabled)") else ""
+                    info.icon?.let { b -> big.setImageBitmap(b); small.visibility = View.INVISIBLE; (big.parent as View).background = null; big.alpha = 0f; big.animate().alpha(if (p in disabled) 0.5f else 1f).setDuration(220).start() }
+                }
+            }
+        }.start()
+    }
 
     private fun load() {
         spin.visibility = View.VISIBLE; list.removeAllViews()
@@ -673,15 +694,22 @@ class TvAppsScreen(a: MainActivity) : Screen(a) {
                     pkgs.forEachIndexed { i, p ->
                         val row = a.hbox().apply { setPadding(12.dp, 12.dp, 12.dp, 12.dp); background = ripple(null, 16f); setOnClickListener { menu(p, p in disabled) } }
                         val ic = FrameLayout(a).apply { background = round(if (p in disabled) Pal.card2 else Pal.accentSoft, 12f) }
-                        ic.addView(ImageView(a).apply { setImageDrawable(Ic("apk", if (p in disabled) Pal.sub else Pal.accent)) }, FrameLayout.LayoutParams(20.dp, 20.dp, Gravity.CENTER))
-                        row.addView(ic, lp(40.dp, 40.dp).m(r = 14.dp))
+                        val small = ImageView(a).apply { setImageDrawable(Ic("apk", if (p in disabled) Pal.sub else Pal.accent)) }
+                        val big = ImageView(a).apply { scaleType = ImageView.ScaleType.FIT_CENTER; clipToOutline = true; outlineProvider = RoundOutline(12f.dp) }
+                        ic.addView(small, FrameLayout.LayoutParams(20.dp, 20.dp, Gravity.CENTER))
+                        ic.addView(big, FrameLayout.LayoutParams(MATCH, MATCH))
+                        row.addView(ic, lp(46.dp, 46.dp).m(r = 14.dp))
                         val tc = a.vbox()
-                        tc.addView(a.label(nice(p) + if (p in disabled) L.t("  (deshabilitada)", "  (disabled)") else "", 15.5f, if (p in disabled) Pal.sub else Pal.text, lines = 1), lp(MATCH, WRAP))
+                        val name = a.label(nice(p) + if (p in disabled) L.t("  (deshabilitada)", "  (disabled)") else "", 15.5f, if (p in disabled) Pal.sub else Pal.text, lines = 1)
+                        tc.addView(name, lp(MATCH, WRAP))
+                        views[p] = Triple(small, big, name)
+                        if (p in disabled) big.alpha = 0.5f
                         tc.addView(a.label(p, 12f, Pal.sub, lines = 1), lp(MATCH, WRAP).m(t = 3.dp))
                         row.addView(tc, lp(0, WRAP, 1f))
                         list.addView(row, lp(MATCH, WRAP))
                         if (i < 15) row.popIn(25L * i, 8f)
                     }
+                    loadIcons(pkgs, disabled)
                 }
             }
         }
