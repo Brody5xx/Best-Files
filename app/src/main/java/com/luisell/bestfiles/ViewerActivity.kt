@@ -442,6 +442,13 @@ class ViewerActivity : Activity() {
         Dlg(this).title(L.t("Detalles", "Details")).scrollable(col).btn(L.t("Cerrar", "Close")).show()
     }
 
+    override fun onUserLeaveHint() { super.onUserLeaveHint(); AppLock.need = true; Vault.unlocked = false }
+
+    override fun onResume() {
+        super.onResume()
+        if (AppLock.on && AppLock.need) finish()
+    }
+
     override fun onPause() { super.onPause(); if (isFinishing) player?.pause() }
 
     override fun onDestroy() {

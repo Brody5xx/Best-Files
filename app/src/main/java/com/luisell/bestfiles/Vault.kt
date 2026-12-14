@@ -41,7 +41,7 @@ object Vault {
         return try { (c.getSystemService(android.hardware.biometrics.BiometricManager::class.java))?.canAuthenticate() == android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS } catch (_: Exception) { false }
     }
 
-    private fun finger(a: MainActivity, ok: () -> Unit) {
+    fun finger(a: android.app.Activity, ok: () -> Unit) {
         if (Build.VERSION.SDK_INT < 29) return
         try {
             val ex = a.mainExecutor

@@ -447,6 +447,18 @@ class TvScreen(a: MainActivity) : Screen(a) {
             Triple("camera", L.t("Captura", "Screenshot"), L.t("Foto de la pantalla", "Photo of the screen")) to { shot() },
             Triple("record", L.t("Grabar pantalla", "Record screen"), L.t("Video de la TV (sin audio)", "TV video (no audio)")) to { record() },
             Triple("mirror", L.t("Ver pantalla", "View screen"), L.t("Ver y tocar la TV", "See and tap the TV")) to { a.push(MirrorScreen(a)) },
+            Triple("broom", L.t("Limpiar la TV", "Clean the TV"), L.t("Borrar caché, más rápida", "Clear cache, faster")) to { TvExtra.clean(a, view) },
+            Triple("copy", L.t("Copia de apps", "Apps backup"), L.t("Guardar y restaurar APKs", "Save and restore APKs")) to {
+                Dlg(a).title(L.t("Copia de apps de la TV", "TV apps backup"))
+                    .option("download", L.t("Guardar todas en el teléfono", "Save all to the phone")) {
+                        Ops.io.execute {
+                            val pk = try { Adb.sh("pm list packages -3").lines().mapNotNull { it.trim().removePrefix("package:").ifEmpty { null } } } catch (_: Exception) { emptyList() }
+                            Ops.main.post { TvExtra.backup(a, pk, view) }
+                        }
+                    }
+                    .option("restore", L.t("Restaurar una copia", "Restore a backup")) { TvExtra.restore(a, view) }
+                    .btn(L.t("Cerrar", "Close"), Pal.sub).show()
+            },
         )
         var row: LinearLayout? = null
         items.forEachIndexed { i, (t, go) ->
@@ -585,6 +597,7 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a) {
         r1.addView(btn("home", 3).apply { (layoutParams as LinearLayout.LayoutParams).setMargins(10.dp, 0, 10.dp, 0) })
         r1.addView(btn("list", 82).apply { (layoutParams as LinearLayout.LayoutParams).setMargins(10.dp, 0, 10.dp, 0) })
         r1.addView(btn("settings", 176).apply { (layoutParams as LinearLayout.LayoutParams).setMargins(10.dp, 0, 10.dp, 0) })
+        col.addView(TvExtra.launcherRow(a), lp(MATCH, WRAP).m(t = 4.dp, b = 14.dp))
         col.addView(r1, lp(MATCH, WRAP).m(t = 10.dp))
 
         // cruceta
@@ -645,7 +658,16 @@ class TvAppsScreen(a: MainActivity) : Screen(a) {
         bar.addView(a.iconBtn("back") { a.onBackPressed() })
         val tc = a.vbox(); tc.addView(a.label(L.t("Apps de la TV", "TV apps"), 20f, Pal.text, true), lp(MATCH, WRAP)); tc.addView(sub, lp(MATCH, WRAP).m(t = 3.dp))
         bar.addView(tc, lp(0, WRAP, 1f).m(l = 4.dp))
-        bar.addView(a.iconBtn("more") { v -> PopMenu.show(v, listOf(PopMenu.Item("settings", if (system) L.t("Ocultar apps del sistema", "Hide system apps") else L.t("Mostrar apps del sistema", "Show system apps")) { system = !system; load() })) })
+        bar.addView(a.iconBtn("more") { v -> PopMenu.show(v, listOf(
+            PopMenu.Item("download", L.t("Copia de seguridad de todas", "Back up all")) {
+                Ops.io.execute {
+                    val pk = try { Adb.sh("pm list packages -3").lines().mapNotNull { it.trim().removePrefix("package:").ifEmpty { null } } } catch (_: Exception) { emptyList() }
+                    Ops.main.post { if (pk.isEmpty()) a.toast(L.t("No hay apps para guardar", "No apps to save")) else TvExtra.backup(a, pk, view) }
+                }
+            },
+            PopMenu.Item("restore", L.t("Restaurar una copia", "Restore a backup")) { TvExtra.restore(a, view) },
+            PopMenu.Item("settings", if (system) L.t("Ocultar apps del sistema", "Hide system apps") else L.t("Mostrar apps del sistema", "Show system apps")) { system = !system; load() },
+        )) })
         outer.addView(bar, lp(MATCH, WRAP))
         val col = a.vbox().apply { setPadding(16.dp, 0, 16.dp, 30.dp) }
         col.addView(spin, lp(MATCH, 40.dp).m(t = 20.dp))
@@ -735,6 +757,7 @@ class TvAppsScreen(a: MainActivity) : Screen(a) {
             .option("hidden", if (disabled) L.t("Habilitar", "Enable") else L.t("Deshabilitar", "Disable")) { run(L.t("Cambiando", "Changing"), if (disabled) "pm enable $q" else "pm disable-user --user 0 $q") }
             .option("eye", L.t("Permisos", "Permissions")) { perms(p) }
             .option("download", L.t("Extraer APK al teléfono", "Extract APK to phone")) { extract(p) }
+            .option("copy", L.t("Copia de seguridad (APK)", "Back up (APK)")) { TvExtra.backup(a, listOf(p), view) }
             .option("trash", L.t("Desinstalar", "Uninstall"), Pal.danger) { confirm(L.t("¿Desinstalar ${nice(p)}?", "Uninstall ${nice(p)}?"), p) { run(L.t("Desinstalando", "Uninstalling"), "pm uninstall $q || pm uninstall --user 0 $q") } }
             .show()
     }

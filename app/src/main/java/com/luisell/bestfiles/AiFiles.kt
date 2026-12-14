@@ -106,6 +106,52 @@ object TextOut {
         sb.toString().trim().take(MAX)
     }
 
+    val SEARCH_EXT = TEXT_EXT + setOf("pdf", "docx", "odt", "pptx", "xlsx")
+
+    /** Texto rápido (sin leer letras de imágenes) para buscar dentro de los documentos */
+    fun plain(f: File): String? = try {
+        val e = extOf(f.name)
+        when {
+            e in TEXT_EXT -> if (f.length() > 3_000_000) null else f.readText()
+            e == "docx" -> xmlText(f, listOf("word/document.xml"))
+            e == "odt" -> xmlText(f, listOf("content.xml"))
+            e == "pptx" -> xmlText(f, ZipFile(f).use { z -> z.entries().toList().map { it.name }.filter { it.startsWith("ppt/slides/slide") && it.endsWith(".xml") } })
+            e == "xlsx" -> xlsx(f)
+            e == "pdf" -> pdfText(f)
+            else -> null
+        }
+    } catch (_: Throwable) { null }
+
+    /** Saca el texto que el PDF trae escrito (no lee PDF escaneados) */
+    fun pdfText(f: File): String? {
+        if (f.length() > 25_000_000) return null
+        val b = f.readBytes()
+        val s = String(b, Charsets.ISO_8859_1)
+        val out = StringBuilder()
+        var i = 0
+        while (true) {
+            val st = s.indexOf("stream", i); if (st < 0) break
+            var ds = st + 6; if (s.getOrNull(ds) == '\r') ds++; if (s.getOrNull(ds) == '\n') ds++
+            val en = s.indexOf("endstream", ds); if (en < 0) break
+            val dict = s.substring(maxOf(0, st - 300), st)
+            val raw = b.copyOfRange(ds, en)
+            val data = if (dict.contains("FlateDecode")) try {
+                val inf = java.util.zip.Inflater(); inf.setInput(raw); val bo = java.io.ByteArrayOutputStream(); val buf = ByteArray(32768)
+                while (!inf.finished()) { val n = inf.inflate(buf); if (n == 0) break; bo.write(buf, 0, n) }; inf.end(); bo.toByteArray()
+            } catch (_: Exception) { null } else if (dict.contains("Filter")) null else raw
+            if (data != null) {
+                val t = String(data, Charsets.ISO_8859_1)
+                if (t.contains("Tj") || t.contains("TJ")) {
+                    Regex("\\((.*?)(?<!\\\\)\\)").findAll(t).forEach { m -> out.append(m.groupValues[1].replace("\\(", "(").replace("\\)", ")")) }
+                    out.append(' ')
+                }
+            }
+            i = en + 9
+            if (out.length > 200_000) break
+        }
+        return out.toString().takeIf { it.isNotBlank() }
+    }
+
     private val reader by lazy { TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()) }
     fun ocr(bm: Bitmap): String = try { Tasks.await(reader.process(InputImage.fromBitmap(bm, 0))).text } catch (_: Exception) { "" }
 }

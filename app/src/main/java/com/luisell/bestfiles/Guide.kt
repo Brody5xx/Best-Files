@@ -62,6 +62,8 @@ class GuideScreen(a: MainActivity, private val focus: String? = null) : Screen(a
             listOf(
                 L.t("Toca \"Buscar archivos\" en el inicio.", "Tap \"Search files\" on the home screen."),
                 L.t("Escribe parte del nombre. Los resultados salen mientras escribes.", "Type part of the name. Results appear as you type."),
+                L.t("Marca \"Buscar también dentro de los documentos\" para encontrar PDF, Word, Excel o textos por una palabra que tienen adentro. Debajo ves el pedacito donde aparece.",
+                    "Check \"Also search inside documents\" to find PDFs, Word, Excel or texts by a word inside them. Below you see the bit where it appears."),
                 L.t("Debajo de cada resultado ves en qué carpeta está.", "Under each result you see which folder it's in."),
             )) { a.push(FilesScreen(a, Mode.Search)) },
         Topic("viewer", "image", 0xFF22B07D.toInt(), L.t("Ver fotos, videos, música y PDF", "View photos, videos, music and PDF"),
@@ -152,6 +154,10 @@ class GuideScreen(a: MainActivity, private val focus: String? = null) : Screen(a
                 L.t("Archivos de la TV: ves las carpetas de la TV; puedes sacar archivos al teléfono, subir, renombrar y borrar.", "TV files: browse the TV's folders; extract files to the phone, upload, rename and delete."),
                 L.t("Apps de la TV: abrir, forzar detención, borrar datos, deshabilitar, permisos, sacar el APK y desinstalar.", "TV apps: open, force stop, clear data, disable, permissions, extract the APK and uninstall."),
                 L.t("Captura y Grabar pantalla (sin audio, máximo 3 min).", "Screenshot and Record screen (no audio, up to 3 min)."),
+                L.t("En el Control remoto, arriba, tienes los íconos de tus apps: toca uno para abrirla en la TV.", "In the Remote, at the top, you have your apps' icons: tap one to open it on the TV."),
+                L.t("Limpiar la TV: borra el caché de todas las apps para que vaya más rápida. No borra tus cuentas.", "Clean the TV: clears the cache of all apps so it's faster. Your accounts are kept."),
+                L.t("Copia de apps: guarda los APK de todas las apps de la TV en el teléfono (Best Files/TV Apps). Si reseteas la TV, usa Restaurar una copia para volver a instalarlas todas.",
+                    "Apps backup: saves the APKs of all TV apps to the phone (Best Files/TV Apps). If you reset the TV, use Restore a backup to reinstall them all."),
                 L.t("Ver pantalla: ves la TV en vivo en el teléfono. Toca la imagen para tocar la TV y desliza para deslizar.", "View screen: see the TV live on the phone. Tap the image to tap the TV and swipe to swipe."),
                 L.t("Google TV nueva (Android 11+): si no aparece en la lista, usa \"Emparejar con código\": en la TV ve a Opciones de desarrollador > Depuración inalámbrica > Vincular con código, y escribe la IP:puerto y el código en Best Files.",
                     "Newer Google TV (Android 11+): if it's not on the list, use \"Pair with code\": on the TV go to Developer options > Wireless debugging > Pair with code, and type the IP:port and code in Best Files."),
@@ -309,6 +315,7 @@ class GuideScreen(a: MainActivity, private val focus: String? = null) : Screen(a
                 L.t("Color: elige el color principal de la app.", "Color: choose the app's main color."),
                 L.t("Idioma: español o inglés.", "Language: Spanish or English."),
                 L.t("Archivos ocultos: los que empiezan con un punto. Normalmente no hace falta verlos.", "Hidden files: those starting with a dot. Usually you don't need to see them."),
+                L.t("Proteger Best Files: la app pide el PIN o la huella cada vez que la abres (usa el mismo PIN de la Bóveda).", "Protect Best Files: the app asks for the PIN or fingerprint every time you open it (same PIN as the Vault)."),
             )) { a.push(SettingsScreen(a)) },
     )
 

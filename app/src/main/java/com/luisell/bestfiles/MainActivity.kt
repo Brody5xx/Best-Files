@@ -102,7 +102,7 @@ class MainActivity : Activity() {
     }
 
     private val screenOff = object : android.content.BroadcastReceiver() {
-        override fun onReceive(c: Context?, i: Intent?) { Vault.unlocked = false }
+        override fun onReceive(c: Context?, i: Intent?) { Vault.unlocked = false; AppLock.need = true }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -110,7 +110,7 @@ class MainActivity : Activity() {
         if (intent?.getBooleanExtra("music", false) == true && hasAccess() && stack.lastOrNull() !is NowPlayingScreen) push(NowPlayingScreen(this))
     }
 
-    override fun onUserLeaveHint() { super.onUserLeaveHint(); Vault.unlocked = false }
+    override fun onUserLeaveHint() { super.onUserLeaveHint(); Vault.unlocked = false; AppLock.need = true }
 
     override fun onDestroy() { super.onDestroy(); try { unregisterReceiver(screenOff) } catch (_: Exception) {} }
 
@@ -143,6 +143,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        AppLock.check(this)
         if (waitingPerm && hasAccess()) { waitingPerm = false; start(); return }
         if (firstResume) { firstResume = false; return }
         stack.lastOrNull()?.resume()
@@ -595,6 +596,20 @@ class SettingsScreen(a: MainActivity) : Screen(a) {
         })
         card.addView(r, lp(MATCH, WRAP))
         col.addView(card, lp(MATCH, WRAP))
+
+        col.addView(head("lock", L.t("Seguridad", "Security")))
+        val lc = a.hbox().apply { background = round(Pal.card, 20f); setPadding(16.dp, 8.dp, 8.dp, 8.dp); minimumHeight = 60.dp }
+        val ltc = a.vbox()
+        ltc.addView(a.label(L.t("Proteger Best Files", "Protect Best Files"), 15.5f, Pal.text), lp(MATCH, WRAP))
+        ltc.addView(a.label(L.t("Pide el PIN o la huella al abrir la app (el mismo PIN de la Bóveda)", "Asks for the PIN or fingerprint when opening the app (same PIN as the Vault)"), 12.5f, Pal.sub), lp(MATCH, WRAP).m(t = 3.dp))
+        lc.addView(ltc, lp(0, WRAP, 1f))
+        lc.addView(Switch(a).apply {
+            isChecked = AppLock.on
+            thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.accent, if (Pal.dark) 0xFFB0B6C2.toInt() else Color.WHITE))
+            trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.accentSoft or 0x66000000, Pal.line))
+            setOnCheckedChangeListener { sw, c -> if (c != AppLock.on) AppLock.toggle(a, c) { ok -> if (sw.isChecked != ok) sw.isChecked = ok; if (ok) Snack.show(view, L.t("Best Files ahora pide el PIN al abrir", "Best Files now asks for the PIN when opened")) } }
+        })
+        col.addView(lc, lp(MATCH, WRAP))
 
         col.addView(head("finger", L.t("Bóveda", "Vault")))
         val vc = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }

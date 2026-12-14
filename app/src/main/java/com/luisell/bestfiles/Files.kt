@@ -230,7 +230,11 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         box.addView(et, lp(0, WRAP, 1f))
         val spin = ProgressBar(ctx).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Pal.accent); visibility = View.INVISIBLE }
         box.addView(spin, lp(22.dp, 22.dp).m(r = 6.dp))
-        main.addView(box, lp(MATCH, WRAP).m(14.dp, 0, 14.dp, 8.dp))
+        main.addView(box, lp(MATCH, WRAP).m(14.dp, 0, 14.dp, 4.dp))
+        val inside = ctx.checkRow(L.t("Buscar también dentro de los documentos (PDF, Word, Excel, texto)", "Also search inside documents (PDF, Word, Excel, text)"), Prefs.sp.getBoolean("searchInside", false))
+        inside.textSize = 13f
+        inside.setOnCheckedChangeListener { _, c -> Prefs.sp.edit().putBoolean("searchInside", c).apply(); search(et.text.toString().trim()) }
+        main.addView(inside, lp(MATCH, WRAP).m(14.dp, 0, 14.dp, 4.dp))
         searchField = et; searchSpin = spin
         val run = Runnable { search(et.text.toString().trim()) }
         et.addTextChangedListener(object : TextWatcher {
@@ -396,6 +400,8 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         searchSpin?.visibility = View.VISIBLE
         val roots = listOf(Storage.root) + Storage.others(ctx)
         val qq = q.lowercase()
+        val qn = norm(q)
+        val inside = Prefs.sp.getBoolean("searchInside", false)
         Ops.io.execute {
             val batch = ArrayList<FItem>()
             var last = System.currentTimeMillis()
@@ -420,7 +426,17 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
                     if (!Prefs.hidden && f.name.startsWith(".")) continue
                     val isDir = f.isDirectory
                     if (isDir) stack.add(f)
-                    if (f.name.lowercase().contains(qq)) { batch.add(FItem(f, isDir = isDir)); total++ }
+                    if (norm(f.name).contains(qn)) { batch.add(FItem(f, isDir = isDir)); total++ }
+                    else if (inside && !isDir && extOf(f.name) in TextOut.SEARCH_EXT) {
+                        val t = TextOut.plain(f)
+                        if (t != null) {
+                            val nt = norm(t); val at = nt.indexOf(qn)
+                            if (at >= 0) {
+                                val snip = t.substring(maxOf(0, at - 30), minOf(t.length, at + qq.length + 50)).replace(Regex("\\s+"), " ").trim()
+                                batch.add(FItem(f, isDir = false, extra = "“…$snip…”")); total++
+                            }
+                        }
+                    }
                 }
                 if (System.currentTimeMillis() - last > 150) { flush(); last = System.currentTimeMillis() }
             }
@@ -924,7 +940,9 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         return (if (it.isDir) "" else fmtSize(it.size) + "  ·  ") + L.t("se borra en $left días", "deleted in $left days")
     }
 
-    private fun searchSub(it: FItem): String = (it.file.parent ?: "").removePrefix(Storage.root.absolutePath).ifEmpty { "/" }
+    private fun norm(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
+
+    private fun searchSub(it: FItem): String = (it.extra as? String)?.let { s -> s + "  ·  " } .orEmpty() + (it.file.parent ?: "").removePrefix(Storage.root.absolutePath).ifEmpty { "/" }
 
     private fun trashEntries() = adapter.selectedItems().mapNotNull { it.extra as? Trash.Entry }
 
