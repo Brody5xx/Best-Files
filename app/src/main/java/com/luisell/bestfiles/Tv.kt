@@ -601,6 +601,7 @@ class TvScreen(a: MainActivity) : Screen(a) {
 // =================== CONTROL REMOTO ===================
 class RemoteCtlScreen(a: MainActivity) : Screen(a), VolumeKeys {
     override val view = FrameLayout(a)
+    var status: StatusPanel? = null
 
     private fun btn(icon: String, code: Int, size: Int = 60, bg: Int = Pal.card, fg: Int = Pal.text, repeat: Boolean = false): View {
         val v = FrameLayout(a).apply { background = ripple(round(bg, size / 2f), size / 2f); elevation = 2f.dp }
@@ -640,7 +641,8 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a), VolumeKeys {
         r1.addView(btn("settings", 176).apply { (layoutParams as LinearLayout.LayoutParams).setMargins(10.dp, 0, 10.dp, 0) })
         col.addView(TvExtra.launcherRow(a), lp(MATCH, WRAP).m(t = 4.dp, b = 14.dp))
         col.addView(Scenes.row(a) { view }, lp(MATCH, WRAP).m(b = 12.dp))
-        if (Samsung.linked || Soundbar.linked) col.addView(samsungRow(), lp(MATCH, WRAP).m(b = 14.dp))
+        status = StatusPanel(a) { view }
+        col.addView(status, lp(MATCH, WRAP).m(b = 14.dp))
         col.addView(r1, lp(MATCH, WRAP).m(t = 10.dp))
 
         // botones o panel táctil
@@ -777,6 +779,7 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a), VolumeKeys {
     /** El volumen va a la TV Samsung (y su barra de sonido) si así lo elegiste */
     private fun keyOrVol(code: Int) {
         when (code) { 24 -> Vol.up(); 25 -> Vol.down(); 164 -> Vol.mute(); else -> Adb.key(code) }
+        if (code == 24 || code == 25 || code == 164 || code == 26) status?.soon()
     }
 
     /** Fila de la TV Samsung y la barra dentro del mismo control */

@@ -145,6 +145,30 @@ object Soundbar {
     }
     fun soundMode(m: String, err: ((String) -> Unit)? = null) = run(err) { b -> if (b.type == 1) rpc(b.host, "soundModeControl", JSONObject().put("soundMode", m)) }
 
+    /** Cómo está la barra: prendida, volumen, silencio y entrada (espera la respuesta, máx. 6 s) */
+    fun status(): DevStatus.Bar? {
+        val b = bar ?: return null
+        val f = (ex as java.util.concurrent.ExecutorService).submit<DevStatus.Bar> {
+            if (b.type == 1) {
+                val p = try { rpc(b.host, "powerControl").optString("power") } catch (_: Exception) { return@submit DevStatus.Bar(null, null, null, null) }
+                val on = p == "powerOn"
+                if (!on) return@submit DevStatus.Bar(false, null, null, null)
+                val v = try { rpc(b.host, "getVolume").optInt("volume") } catch (_: Exception) { null }
+                val m = try { rpc(b.host, "getMute").optBoolean("mute") } catch (_: Exception) { null }
+                val i = try { rpc(b.host, "inputSelectControl").optString("inputSource").ifEmpty { null } } catch (_: Exception) { null }
+                DevStatus.Bar(true, v, m, i)
+            } else {
+                val ps = try { tag(uic(b.host, b.port, "<name>GetPowerStatus</name>"), "powerStatus")?.trim() } catch (_: Exception) { return@submit DevStatus.Bar(null, null, null, null) }
+                if (ps == "0") return@submit DevStatus.Bar(false, null, null, null)
+                val v = try { oldVolume(b) } catch (_: Exception) { null }
+                val m = try { tag(uic(b.host, b.port, "<name>GetMute</name>"), "mute") == "on" } catch (_: Exception) { null }
+                val i = try { tag(uic(b.host, b.port, "<name>GetFunc</name>"), "function")?.trim() } catch (_: Exception) { null }
+                DevStatus.Bar(true, v, m, i)
+            }
+        }
+        return try { f.get(6, TimeUnit.SECONDS) } catch (_: Exception) { f.cancel(true); DevStatus.Bar(null, null, null, null) }
+    }
+
     /** Volumen actual (o null si no responde) */
     fun volume(cb: (Int?) -> Unit) = ex.execute {
         val b = bar

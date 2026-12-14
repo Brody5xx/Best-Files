@@ -113,7 +113,7 @@ class MainActivity : Activity() {
                 val up = k == android.view.KeyEvent.KEYCODE_VOLUME_UP
                 if (top is SoundbarScreen) top.volKey(up)
                 else if (top is SamsungScreen) { if (Soundbar.linked) { if (up) Soundbar.volUp() else Soundbar.volDown() } else Samsung.key(if (up) "KEY_VOLUP" else "KEY_VOLDOWN") }
-                else if (up) Vol.up() else Vol.down()
+                else { if (up) Vol.up() else Vol.down(); (top as? RemoteCtlScreen)?.status?.soon() }
                 host.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
             }
             return true

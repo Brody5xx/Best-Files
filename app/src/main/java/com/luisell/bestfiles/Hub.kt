@@ -378,7 +378,7 @@ object Voice {
         if (Adb.connected) {
             val apps = try { TvExtra.launchables() } catch (_: Exception) { emptyList() }
             fun sc(t: Triple<String, String, String>) = maxOf(score(t.third), if (w.length >= 3 && t.first.replace(".", "").contains(w)) 1 else 0)
-            val best = apps.map { (p, c) -> Triple(p, c, TvIcons.quick(a, p)?.label?.takeIf { it.isNotBlank() } ?: p.substringAfterLast('.')) }.maxByOrNull { sc(it) * 10 - it.third.length / 10 }
+            val best = apps.map { (p, c) -> Triple(p, c, TvIcons.quick(a, p)?.label?.takeIf { it.isNotBlank() } ?: DevStatus.niceName(p)) }.maxByOrNull { sc(it) * 10 - it.third.length / 10 }
             if (best != null && sc(best) > 0) { TvExtra.open(best.first, best.second); Ops.main.post { say(L.t("Abriendo ", "Opening ") + best.third) }; return@execute }
         }
         val sam = Samsung.apps.maxByOrNull { score(it.name) }
