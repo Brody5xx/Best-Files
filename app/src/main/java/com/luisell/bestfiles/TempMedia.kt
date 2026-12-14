@@ -1,0 +1,429 @@
+package com.luisell.bestfiles
+
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.ContentUris
+import android.content.Context
+import android.content.Intent
+import android.database.ContentObserver
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.MediaStore
+import android.provider.Settings
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * Archivos temporales: al tomar una captura, grabar la pantalla, o tomar una foto o video con la cámara,
+ * sale un panel que pregunta cuánto tiempo guardarlo. Cuando se cumple, se borra solo.
+ */
+object TempMedia {
+    enum class Type(val key: String, val icon: String, val color: Int) {
+        SHOT("shot", "image", 0xFF3D7BFF.toInt()), REC("rec", "record", 0xFFE5484D.toInt()),
+        PHOTO("photo", "image", 0xFF22B07D.toInt()), VIDEO("video", "video", 0xFFF97316.toInt());
+        val title get() = when (this) { SHOT -> L.t("Captura de pantalla", "Screenshot"); REC -> L.t("Grabación de pantalla", "Screen recording"); PHOTO -> L.t("Foto de la cámara", "Camera photo"); VIDEO -> L.t("Video de la cámara", "Camera video") }
+        var on: Boolean get() = Prefs.sp.getBoolean("tmp_$key", true); set(v) { Prefs.sp.edit().putBoolean("tmp_$key", v).apply() }
+    }
+
+    class Item(val path: String, val until: Long, val type: String) {
+        fun json(): JSONObject = JSONObject().put("p", path).put("u", until).put("t", type)
+        companion object { fun of(j: JSONObject) = Item(j.optString("p"), j.optLong("u"), j.optString("t")) }
+    }
+
+    /** Opciones de tiempo (minutos). 0 = guardar para siempre */
+    val times = listOf(1 to "1 min", 5 to "5 min", 10 to "10 min", 30 to "30 min", 60 to L.t("1 hora", "1 hour"), 60 * 24 to L.t("1 día", "1 day"), 60 * 24 * 7 to L.t("1 semana", "1 week"))
+
+    var enabled: Boolean get() = Prefs.sp.getBoolean("tmp_on", false); set(v) { Prefs.sp.edit().putBoolean("tmp_on", v).apply() }
+    var toTrash: Boolean get() = Prefs.sp.getBoolean("tmp_trash", true); set(v) { Prefs.sp.edit().putBoolean("tmp_trash", v).apply() }
+
+    fun classify(path: String, video: Boolean): Type? {
+        val p = path.lowercase(); val n = p.substringAfterLast('/')
+        val screen = p.contains("/screenshots/") || n.startsWith("screenshot") || n.startsWith("captura")
+        val record = p.contains("screenrecord") || p.contains("screen_record") || p.contains("screen record") || p.contains("/screen recordings/") || n.startsWith("screen_recording") || n.startsWith("screenrecord") || n.startsWith("record_") && p.contains("screen") || (video && screen)
+        val camera = p.contains("/dcim/camera/") || p.contains("/dcim/100andro/") || p.contains("/dcim/opencamera/")
+        return when {
+            video && record -> Type.REC
+            !video && screen -> Type.SHOT
+            camera && video -> Type.VIDEO
+            camera -> Type.PHOTO
+            else -> null
+        }
+    }
+
+    // ---------- lista de temporales ----------
+    fun all(): List<Item> = try { val a = JSONArray(Prefs.sp.getString("tmp_list", "[]")); (0 until a.length()).map { Item.of(a.getJSONObject(it)) } } catch (_: Exception) { emptyList() }
+    @Synchronized private fun save(l: List<Item>) = Prefs.sp.edit().putString("tmp_list", JSONArray().apply { l.forEach { put(it.json()) } }.toString()).apply()
+
+    @Synchronized fun keepFor(c: Context, path: String, minutes: Int, type: Type) {
+        val rest = all().filter { it.path != path }
+        save(if (minutes <= 0) rest else rest + Item(path, System.currentTimeMillis() + minutes * 60_000L, type.key))
+        schedule(c)
+    }
+    @Synchronized fun keepForever(c: Context, path: String) { save(all().filter { it.path != path }); schedule(c) }
+
+    /** Borra lo que ya se venció y programa la próxima alarma */
+    @Synchronized fun expire(c: Context) {
+        val now = System.currentTimeMillis()
+        val (due, rest) = all().partition { it.until <= now + 1500 }
+        save(rest.filter { File(it.path).exists() })
+        val files = due.map { File(it.path) }.filter { it.exists() }
+        if (files.isNotEmpty()) {
+            try { if (toTrash) Trash.put(files, Job()) else files.forEach { it.delete() } } catch (_: Exception) {}
+            Ops.scan(c, files)
+        }
+        schedule(c)
+    }
+
+    fun deleteNow(c: Context, path: String) {
+        val f = File(path)
+        synchronized(this) { save(all().filter { it.path != path }) }
+        if (f.exists()) { try { if (toTrash) Trash.put(listOf(f), Job()) else f.delete() } catch (_: Exception) {}; Ops.scan(c, listOf(f)) }
+        schedule(c)
+    }
+
+    fun schedule(c: Context) {
+        val am = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pi = PendingIntent.getBroadcast(c, 41, Intent(c, TempReceiver::class.java).setAction("expire"), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val next = all().minOfOrNull { it.until }
+        if (next == null) { am.cancel(pi); return }
+        try { if (Timers.canExact(c)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pi) else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pi) } catch (_: Exception) { am.set(AlarmManager.RTC_WAKEUP, next, pi) }
+    }
+
+    fun canOverlay(c: Context) = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(c)
+
+    fun start(c: Context) {
+        if (!enabled) return
+        val i = Intent(c, MediaWatchService::class.java)
+        try { if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i) } catch (_: Exception) {}
+    }
+    fun stop(c: Context) { try { c.stopService(Intent(c, MediaWatchService::class.java)) } catch (_: Exception) {} }
+
+    fun left(until: Long): String {
+        val s = ((until - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+        return when { s >= 86400 -> "${s / 86400} " + L.t(if (s >= 172800) "días" else "día", if (s >= 172800) "days" else "day") + (if (s % 86400 >= 3600) " ${(s % 86400) / 3600} h" else "")
+            s >= 3600 -> "${s / 3600} h ${(s % 3600) / 60} min"; s >= 60 -> "${s / 60} min ${s % 60} s"; else -> "$s s" }
+    }
+}
+
+/** Alarmas (vencimientos) y encender la vigilancia al prender el teléfono */
+class TempReceiver : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        Prefs.init(c.applicationContext); L.update()
+        when (i.action) {
+            "expire" -> { val p = goAsync(); Thread { try { TempMedia.expire(c) } finally { p.finish() } }.start() }
+            Intent.ACTION_BOOT_COMPLETED, "android.intent.action.MY_PACKAGE_REPLACED" -> { TempMedia.schedule(c); TempMedia.start(c) }
+            "keep" -> { TempMedia.keepFor(c, i.getStringExtra("path") ?: return, i.getIntExtra("min", 0), TempMedia.Type.values().firstOrNull { it.key == i.getStringExtra("type") } ?: TempMedia.Type.SHOT)
+                (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(i.getIntExtra("noti", 0)) }
+        }
+    }
+}
+
+/** Vigila las fotos y videos nuevos (con un aviso fijo pequeño, como pide Android) */
+class MediaWatchService : Service() {
+    private val h = Handler(Looper.getMainLooper())
+    private var since = 0L
+    private val seen = LinkedHashSet<Long>()
+    private var panel: View? = null
+    private val queue = ArrayDeque<Pair<File, TempMedia.Type>>()
+    private val observer = object : ContentObserver(h) { override fun onChange(selfChange: Boolean) { h.removeCallbacks(check); h.postDelayed(check, 900) } }
+    private val check = Runnable { Thread { scan() }.start() }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        Prefs.init(applicationContext); L.update(); Pal.update(this)
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("watch", L.t("Archivos temporales", "Temporary files"), NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).putExtra("temp", true).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "watch") else @Suppress("DEPRECATION") Notification.Builder(this))
+            .setSmallIcon(R.drawable.ic_note).setContentTitle(L.t("Atento a capturas, fotos y videos", "Watching screenshots, photos and videos"))
+            .setContentText(L.t("Te pregunta cuánto tiempo guardarlos", "Asks how long to keep them")).setContentIntent(open).setOngoing(true).build()
+        try {
+            if (Build.VERSION.SDK_INT >= 34) startForeground(7801, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            else startForeground(7801, n)
+        } catch (_: Exception) { stopSelf(); return }
+        since = System.currentTimeMillis() / 1000 - 5
+        contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
+        contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
+    override fun onDestroy() {
+        try { contentResolver.unregisterContentObserver(observer) } catch (_: Exception) {}
+        hidePanel()
+        super.onDestroy()
+    }
+
+    /** Busca lo nuevo desde la última vez */
+    @Synchronized private fun scan() {
+        val found = ArrayList<Pair<File, TempMedia.Type>>()
+        for ((uri, video) in listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI to false, MediaStore.Video.Media.EXTERNAL_CONTENT_URI to true)) {
+            val proj = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.SIZE)
+            var sel = "${MediaStore.MediaColumns.DATE_ADDED} >= ?"
+            if (Build.VERSION.SDK_INT >= 29) sel += " AND ${MediaStore.MediaColumns.IS_PENDING} = 0"
+            try {
+                contentResolver.query(uri, proj, sel, arrayOf(since.toString()), "${MediaStore.MediaColumns.DATE_ADDED} ASC")?.use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getLong(0) * (if (video) -1 else 1)
+                        if (!seen.add(id)) continue
+                        val p = c.getString(1) ?: continue
+                        if (c.getLong(3) <= 0) { seen.remove(id); continue }    // todavía se está guardando
+                        if (p.contains("/.") || p.contains(" (720p)") || p.contains("(reducida)")) continue
+                        val t = TempMedia.classify(p, video) ?: continue
+                        if (t.on) found.add(File(p) to t)
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        while (seen.size > 500) seen.remove(seen.first())
+        if (found.isNotEmpty()) h.post { found.forEach { queue.add(it) }; if (panel == null) showNext() }
+    }
+
+    private fun showNext() {
+        val (f, t) = queue.removeFirstOrNull() ?: return
+        if (!f.exists()) { showNext(); return }
+        if (!TempMedia.canOverlay(this)) { notifyAsk(f, t); showNext(); return }
+        showPanel(f, t)
+    }
+
+    /** Si no hay permiso para el panel, pregunta con una notificación */
+    private fun notifyAsk(f: File, t: TempMedia.Type) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("tempask", L.t("¿Cuánto tiempo guardarlo?", "How long to keep it?"), NotificationManager.IMPORTANCE_HIGH))
+        val id = 7900 + (f.absolutePath.hashCode() and 0xFF)
+        fun act(min: Int, label: String) = Notification.Action.Builder(null, label, PendingIntent.getBroadcast(this, id * 10 + min.coerceAtMost(9), Intent(this, TempReceiver::class.java).setAction("keep")
+            .putExtra("path", f.absolutePath).putExtra("min", min).putExtra("type", t.key).putExtra("noti", id), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build()
+        val n = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "tempask") else @Suppress("DEPRECATION") Notification.Builder(this))
+            .setSmallIcon(R.drawable.ic_note).setContentTitle(t.title + ": " + (if (t == TempMedia.Type.VIDEO) L.t("¿cuánto tiempo lo guardo?", "how long should I keep it?") else L.t("¿cuánto tiempo la guardo?", "how long should I keep it?"))).setContentText(f.name).setAutoCancel(true)
+            .addAction(act(10, "10 min")).addAction(act(60, L.t("1 hora", "1 hour"))).addAction(act(60 * 24, L.t("1 día", "1 day"))).build()
+        try { nm.notify(id, n) } catch (_: Exception) {}
+    }
+
+    private fun hidePanel() { panel?.let { try { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(it) } catch (_: Exception) {} }; panel = null }
+
+    /** El panel que sale encima de todo */
+    private fun showPanel(f: File, t: TempMedia.Type) {
+        Pal.update(this)
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val c = this
+        val card = vbox().apply { background = round(Pal.card, 26f); setPadding(18.dp, 16.dp, 18.dp, 14.dp); elevation = 16f.dp }
+        val top = hbox().apply { gravity = Gravity.CENTER_VERTICAL }
+        val th = FrameLayout(c).apply { background = round(0xFF111318.toInt(), 14f); clipToOutline = true; outlineProvider = RoundOutline(14f.dp) }
+        val iv = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        th.addView(iv, FrameLayout.LayoutParams(MATCH, MATCH))
+        val kind = if (t == TempMedia.Type.REC || t == TempMedia.Type.VIDEO) Kind.VIDEO else Kind.IMAGE
+        Thumbs.load(iv, f, kind, 200) {}
+        if (kind == Kind.VIDEO) th.addView(ImageView(c).apply { setImageDrawable(Ic("play", Color.WHITE, 2.4f)) }, FrameLayout.LayoutParams(20.dp, 20.dp, Gravity.CENTER))
+        top.addView(th, lp(58.dp, 58.dp).m(r = 14.dp))
+        val tc = vbox()
+        tc.addView(label(t.title, 16f, Pal.text, true, 1))
+        tc.addView(label(if (t == TempMedia.Type.VIDEO) L.t("¿Cuánto tiempo lo guardo?", "How long should I keep it?") else L.t("¿Cuánto tiempo la guardo?", "How long should I keep it?"), 13.5f, Pal.sub, lines = 1), lp(MATCH, WRAP).m(t = 2.dp))
+        top.addView(tc, lp(0, WRAP, 1f))
+        val close = ImageView(c).apply { setImageDrawable(Ic("close", Pal.sub, 2f)); setPadding(8.dp, 8.dp, 8.dp, 8.dp); background = ripple(null, 18f) }
+        top.addView(close, lp(38.dp, 38.dp))
+        card.addView(top, lp(MATCH, WRAP))
+        // barrita que muestra cuánto falta para que el panel se cierre solo
+        val bar = View(c).apply { background = round(Pal.accent, 2f); pivotX = 0f }
+        card.addView(bar, lp(MATCH, 3.dp).m(t = 12.dp))
+        val chips = FlowBox(c)
+        val result = label("", 14f, Pal.accent, true).apply { visibility = View.GONE; gravity = Gravity.CENTER }
+        fun done(msg: String) {
+            chips.visibility = View.GONE; bar.animate().cancel(); bar.visibility = View.GONE
+            result.text = msg; result.visibility = View.VISIBLE; result.alpha = 0f; result.animate().alpha(1f).setDuration(200).start()
+            card.postDelayed({ dismiss(card) }, 1300)
+        }
+        for ((m, name) in TempMedia.times) chips.addView(label(name, 14f, Pal.text, true).apply {
+            setPadding(15.dp, 9.dp, 15.dp, 9.dp); background = ripple(round(Pal.bg, 16f), 16f)
+            setOnClickListener { it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); TempMedia.keepFor(c, f.absolutePath, m, t); done(L.t("Se borra en ", "Deleted in ") + name) }
+        })
+        chips.addView(label(L.t("Siempre", "Forever"), 14f, Color.WHITE, true).apply {
+            setPadding(15.dp, 9.dp, 15.dp, 9.dp); background = ripple(round(0xFF22B07D.toInt(), 16f), 16f)
+            setOnClickListener { TempMedia.keepForever(c, f.absolutePath); done(L.t("Se guarda para siempre", "Kept forever")) }
+        })
+        chips.addView(label(L.t("Borrar ya", "Delete now"), 14f, Color.WHITE, true).apply {
+            setPadding(15.dp, 9.dp, 15.dp, 9.dp); background = ripple(round(Pal.danger, 16f), 16f)
+            setOnClickListener { it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); Thread { TempMedia.deleteNow(c, f.absolutePath) }.start(); done(L.t("Borrado", "Deleted") + if (TempMedia.toTrash) L.t(" (está en la papelera)", " (it's in the trash)") else "") }
+        })
+        card.addView(chips, lp(MATCH, WRAP).m(t = 12.dp))
+        card.addView(result, lp(MATCH, WRAP).m(t = 12.dp, b = 4.dp))
+        close.setOnClickListener { dismiss(card) }
+
+        val root = FrameLayout(c).apply { setPadding(12.dp, 0, 12.dp, 18.dp) }
+        root.addView(card, FrameLayout.LayoutParams(MATCH, WRAP))
+        // deslizar hacia abajo para cerrar
+        var y0 = 0f
+        card.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> y0 = e.rawY
+                MotionEvent.ACTION_MOVE -> v.translationY = (e.rawY - y0).coerceAtLeast(0f)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (v.translationY > 70.dp) dismiss(card) else v.animate().translationY(0f).setDuration(150).start()
+            }
+            true
+        }
+        val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+        val p = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT, type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.BOTTOM }
+        try { wm.addView(root, p); panel = root } catch (_: Exception) { notifyAsk(f, t); showNext(); return }
+        card.translationY = 300f.dp; card.alpha = 0f
+        card.animate().translationY(0f).alpha(1f).setDuration(320).setInterpolator(DecelerateInterpolator(2f)).start()
+        // si no eliges nada en 15 segundos, se guarda normal (no se borra)
+        bar.animate().scaleX(0f).setDuration(15_000).setInterpolator(null).withEndAction { if (panel === root && chips.visibility == View.VISIBLE) dismiss(card) }.start()
+    }
+
+    private fun dismiss(card: View) {
+        val root = panel ?: return
+        card.animate().translationY(card.height + 40f.dp).alpha(0f).setDuration(220).withEndAction {
+            try { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(root) } catch (_: Exception) {}
+            if (panel === root) panel = null
+            showNext()
+        }.start()
+    }
+}
+
+// =================== PANTALLA: ARCHIVOS TEMPORALES ===================
+class TempScreen(a: MainActivity) : Screen(a) {
+    override val view = FrameLayout(a)
+    private val col = a.vbox().apply { setPadding(16.dp, 0, 16.dp, 40.dp) }
+    private val perms = a.vbox()
+    private val listBox = a.vbox()
+    private val ticks = ArrayList<Pair<TextView, Long>>()
+    private val tick = object : Runnable { override fun run() { ticks.forEach { (t, u) -> t.text = L.t("Se borra en ", "Deleted in ") + TempMedia.left(u) }; if (ticks.any { it.second <= System.currentTimeMillis() }) view.postDelayed({ paintList() }, 2500); view.postDelayed(this, 1000) } }
+
+    init {
+        view.setBackgroundColor(Pal.bg)
+        val outer = a.vbox()
+        val bar = a.hbox().apply { setPadding(6.dp, 6.dp, 6.dp, 6.dp); minimumHeight = 60.dp }
+        bar.addView(a.iconBtn("back") { a.onBackPressed() })
+        bar.addView(a.label(L.t("Archivos temporales", "Temporary files"), 20f, Pal.text, true, 1), lp(0, WRAP, 1f).m(l = 4.dp))
+        outer.addView(bar, lp(MATCH, WRAP))
+        outer.addView(ScrollView(a).apply { addView(col) }, lp(MATCH, 0, 1f))
+        view.addView(outer, FrameLayout.LayoutParams(MATCH, MATCH))
+
+        // encender
+        val main = a.hbox().apply { background = round(Pal.card, 20f); setPadding(18.dp, 16.dp, 12.dp, 16.dp) }
+        val mt = a.vbox()
+        mt.addView(a.label(L.t("Preguntar cuánto tiempo guardar", "Ask how long to keep"), 16f, Pal.text, true), lp(MATCH, WRAP))
+        mt.addView(a.label(L.t("Al tomar una captura, grabar la pantalla o usar la cámara, sale un panel para elegir: 5 min, 1 hora, 1 día... y luego se borra solo.", "When you take a screenshot, record the screen or use the camera, a panel lets you choose: 5 min, 1 hour, 1 day... then it deletes itself."), 12.5f, Pal.sub), lp(MATCH, WRAP).m(t = 3.dp))
+        main.addView(mt, lp(0, WRAP, 1f))
+        main.addView(sw(TempMedia.enabled) { on ->
+            TempMedia.enabled = on
+            if (on) { askPerms(); TempMedia.start(a) } else TempMedia.stop(a)
+            paintPerms()
+        })
+        col.addView(main, lp(MATCH, WRAP).m(t = 4.dp))
+        col.addView(perms, lp(MATCH, WRAP))
+
+        // qué tipos
+        col.addView(sec(L.t("Preguntar por", "Ask for")))
+        val types = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
+        for (t in TempMedia.Type.values()) {
+            val r = a.hbox().apply { setPadding(12.dp, 8.dp, 10.dp, 8.dp) }
+            val ic = FrameLayout(a).apply { background = round(t.color and 0x00FFFFFF or 0x24000000, 12f) }
+            ic.addView(ImageView(a).apply { setImageDrawable(Ic(t.icon, t.color)) }, FrameLayout.LayoutParams(20.dp, 20.dp, Gravity.CENTER))
+            r.addView(ic, lp(38.dp, 38.dp).m(r = 12.dp))
+            r.addView(a.label(t.title, 15f, Pal.text), lp(0, WRAP, 1f))
+            r.addView(sw(t.on) { t.on = it })
+            types.addView(r, lp(MATCH, WRAP))
+        }
+        val tr = a.hbox().apply { setPadding(12.dp, 10.dp, 10.dp, 10.dp) }
+        val tt = a.vbox()
+        tt.addView(a.label(L.t("Mandar a la papelera", "Send to trash"), 15f, Pal.text))
+        tt.addView(a.label(L.t("Al vencerse, van a la papelera por 30 días, por si te arrepientes", "When time is up, they go to the trash for 30 days, in case you change your mind"), 12f, Pal.sub), lp(MATCH, WRAP).m(t = 2.dp))
+        tr.addView(tt, lp(0, WRAP, 1f)); tr.addView(sw(TempMedia.toTrash) { TempMedia.toTrash = it })
+        types.addView(tr, lp(MATCH, WRAP))
+        col.addView(types, lp(MATCH, WRAP))
+
+        col.addView(sec(L.t("Se van a borrar", "Will be deleted")))
+        col.addView(listBox, lp(MATCH, WRAP))
+        paintPerms(); paintList()
+        for (i in 0 until col.childCount) col.getChildAt(i).popIn(40L * i, 16f)
+        view.post(tick)
+    }
+
+    private fun sec(t: String) = a.label(t, 14.5f, Pal.text, true).apply { layoutParams = lp(MATCH, WRAP).m(t = 22.dp, b = 10.dp) }
+
+    private fun sw(on: Boolean, cb: (Boolean) -> Unit) = android.widget.Switch(a).apply {
+        isChecked = on
+        thumbTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.accent, if (Pal.dark) 0xFFB0B6C2.toInt() else Color.WHITE))
+        trackTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.accentSoft or 0x66000000, Pal.line))
+        setOnCheckedChangeListener { _, c -> cb(c) }
+    }
+
+    private fun askPerms() {
+        if (!TempMedia.canOverlay(a)) Dlg(a).title(L.t("Permitir el panel", "Allow the panel"))
+            .message(L.t("Para que el panel salga encima de la cámara o de cualquier app, activa \"Mostrar sobre otras apps\" para Best Files.", "For the panel to show over the camera or any app, turn on \"Display over other apps\" for Best Files."))
+            .btn(L.t("Ahora no", "Not now"), Pal.sub)
+            .btn(L.t("Permitir", "Allow")) { try { a.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + a.packageName))) } catch (_: Exception) {} }.show()
+        if (Build.VERSION.SDK_INT >= 33 && a.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            a.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 81)
+    }
+
+    private fun paintPerms() {
+        perms.removeAllViews()
+        if (!TempMedia.enabled) return
+        fun row(ok: Boolean, t: String, fix: () -> Unit) {
+            if (ok) return
+            perms.addView(a.hbox().apply {
+                background = ripple(round(0x1AF59E0B, 16f), 16f); setPadding(14.dp, 12.dp, 14.dp, 12.dp)
+                addView(ImageView(a).apply { setImageDrawable(Ic("info", 0xFFF59E0B.toInt())) }, lp(20.dp, 20.dp).m(r = 10.dp))
+                addView(a.label(t, 13f, Pal.text), lp(0, WRAP, 1f))
+                addView(a.label(L.t("Arreglar", "Fix"), 13.5f, Pal.accent, true))
+                setOnClickListener { fix() }
+            }, lp(MATCH, WRAP).m(t = 8.dp))
+        }
+        row(TempMedia.canOverlay(a), L.t("Falta permiso para mostrar el panel encima de otras apps", "Missing permission to show the panel over other apps")) { try { a.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + a.packageName))) } catch (_: Exception) {} }
+        row(Timers.canExact(a), L.t("Para que se borre a la hora exacta, permite \"Alarmas y recordatorios\"", "To delete at the exact time, allow \"Alarms & reminders\"")) { Timers.askExact(a) {} }
+    }
+
+    private fun paintList() {
+        listBox.removeAllViews(); ticks.clear()
+        val l = TempMedia.all().filter { File(it.path).exists() }.sortedBy { it.until }
+        if (l.isEmpty()) { listBox.addView(a.label(L.t("Nada por ahora. Lo que elijas guardar por un tiempo aparece aquí.", "Nothing for now. What you choose to keep for a while shows up here."), 13.5f, Pal.sub).apply { background = round(Pal.card, 18f); setPadding(16.dp, 16.dp, 16.dp, 16.dp) }, lp(MATCH, WRAP)); return }
+        for (it in l) {
+            val f = File(it.path)
+            val r = a.hbox().apply { background = ripple(round(Pal.card, 18f), 18f); setPadding(10.dp, 10.dp, 8.dp, 10.dp); gravity = Gravity.CENTER_VERTICAL }
+            val th = FrameLayout(a).apply { background = round(0xFF111318.toInt(), 12f); clipToOutline = true; outlineProvider = RoundOutline(12f.dp) }
+            val iv = ImageView(a).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+            th.addView(iv, FrameLayout.LayoutParams(MATCH, MATCH))
+            Thumbs.load(iv, f, kindOf(f.name, false), 160) {}
+            r.addView(th, lp(52.dp, 52.dp).m(r = 12.dp))
+            val c = a.vbox()
+            c.addView(a.label(f.name, 14f, Pal.text, true, 1), lp(MATCH, WRAP))
+            val lt = a.label("", 12.5f, Pal.danger, lines = 1); ticks.add(lt to it.until)
+            c.addView(lt, lp(MATCH, WRAP).m(t = 2.dp))
+            r.addView(c, lp(0, WRAP, 1f))
+            r.addView(a.label(L.t("Guardar", "Keep"), 13f, 0xFF22B07D.toInt(), true).apply { setPadding(10.dp, 8.dp, 10.dp, 8.dp); background = ripple(null, 12f); setOnClickListener { _ -> TempMedia.keepForever(a, it.path); paintList(); Snack.show(view, L.t("Se guarda para siempre", "Kept forever")) } })
+            r.setOnClickListener { _ -> ViewerActivity.open(a, f) }
+            r.setOnLongClickListener { v -> PopMenu.show(v, listOf(PopMenu.Item("trash", L.t("Borrar ya", "Delete now")) { Thread { TempMedia.deleteNow(a, it.path); Ops.main.post { paintList() } }.start() })); true }
+            listBox.addView(r, lp(MATCH, WRAP).m(b = 8.dp))
+        }
+        ticks.forEach { (t, u) -> t.text = L.t("Se borra en ", "Deleted in ") + TempMedia.left(u) }
+    }
+
+    override fun resume() { paintPerms(); paintList() }
+    override fun back(): Boolean { view.removeCallbacks(tick); return false }
+}

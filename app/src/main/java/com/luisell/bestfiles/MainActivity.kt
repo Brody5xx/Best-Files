@@ -129,6 +129,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Prefs.init(this); Vault.init(this); L.update(); Pal.update(this)
+        TempMedia.start(this)
         paintBars()
         host = FrameLayout(this).apply { setBackgroundColor(Pal.bg) }
         setContentView(host)
@@ -148,6 +149,7 @@ class MainActivity : Activity() {
         if (intent?.getBooleanExtra("tvremote", false) == true && hasAccess() && stack.lastOrNull() !is RemoteCtlScreen) {
             if (Adb.connected) push(RemoteCtlScreen(this)) else push(TvScreen(this))
         }
+        if (intent?.getBooleanExtra("temp", false) == true && hasAccess() && stack.lastOrNull() !is TempScreen) push(TempScreen(this))
         if (intent?.getBooleanExtra("timers", false) == true && hasAccess() && stack.lastOrNull() !is TimersScreen) push(TimersScreen(this))
     }
 
@@ -339,6 +341,7 @@ class HomeScreen(a: MainActivity) : Screen(a) {
             tile("clouddl", 0xFF3D7BFF.toInt(), L.t("Descargar", "Download"), a.label(L.t("Desde un enlace", "From a link"), 11.5f, Pal.sub, lines = 2)) { downloadLink() },
             tile("trash", Pal.danger, L.t("Papelera", "Trash"), trashSub) { a.push(FilesScreen(a, Mode.TrashBin)) },
             tile("broom", 0xFF22B07D.toInt(), L.t("Limpiador", "Cleaner"), a.label(L.t("Libera espacio con un toque", "Free space in one tap"), 11.5f, Pal.sub, lines = 2)) { a.push(CleanerScreen(a)) },
+            tile("clock", 0xFF6366F1.toInt(), L.t("Temporales", "Temporary"), a.label(L.t("Capturas que se borran solas", "Screenshots that delete themselves"), 11.5f, Pal.sub, lines = 2)) { a.push(TempScreen(a)) },
             tile("video", 0xFFE5484D.toInt(), L.t("Videos grandes", "Big videos"), a.label(L.t("Reducirlos sin que se vean mal", "Shrink them, still look good"), 11.5f, Pal.sub, lines = 2)) { a.push(BigVideosScreen(a)) },
             tile("scan", 0xFFEF4444.toInt(), L.t("Escanear", "Scan"), a.label(L.t("Papel a PDF con la cámara", "Paper to PDF with the camera"), 11.5f, Pal.sub, lines = 2)) { a.scanDoc() },
             tile("tag", 0xFFF5B400.toInt(), L.t("Etiquetas", "Tags"), a.label(L.t("Con color y nota", "With color and note"), 11.5f, Pal.sub, lines = 2)) {
