@@ -152,6 +152,7 @@ class GuideScreen(a: MainActivity, private val focus: String? = null) : Screen(a
             L.t("Controla tu TV desde el teléfono por Wi-Fi, sin instalar nada en la TV: control remoto, instalar APK, pasar y sacar archivos, manejar apps, capturas, grabar y ver la pantalla.",
                 "Control your TV from the phone over Wi-Fi without installing anything on the TV: remote, install APKs, move files, manage apps, screenshots, record and view the screen."),
             listOf(
+                L.t("Modo Ratón: aparece una flechita en la TV que mueves con el dedo y sirve en cualquier app. La primera vez la app instala un ayudante pequeño en la TV, solo.", "Mouse mode: an arrow appears on the TV that you move with your finger and works in any app. The first time the app installs a small helper on the TV by itself."),
                 L.t("PRIMERO, en la TV activa las opciones de desarrollador (solo una vez):", "FIRST, turn on developer options on the TV (only once):"),
                 L.t("Fire TV / Fire Stick: Ajustes > Mi Fire TV > Acerca de > toca 7 veces el nombre del dispositivo. Luego Mi Fire TV > Opciones de desarrollador > Depuración ADB: Activado.",
                     "Fire TV / Fire Stick: Settings > My Fire TV > About > press the device name 7 times. Then My Fire TV > Developer options > ADB debugging: ON."),

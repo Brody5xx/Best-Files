@@ -90,7 +90,7 @@ object Adb {
         return finish(d, host, port ?: 0, true)
     }
 
-    fun disconnect() { try { dadb?.close() } catch (_: Exception) {}; dadb = null }
+    fun disconnect() { Mouse.close(); try { dadb?.close() } catch (_: Exception) {}; dadb = null }
 
     fun require(): Dadb = dadb ?: throw IOException(L.t("No hay ninguna TV conectada", "No TV connected"))
 
@@ -630,14 +630,32 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a) {
         val modes = a.hbox().apply { background = round(Pal.card, 16f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
         val padBox = FrameLayout(a)
         val touch = touchpad()
-        var touchMode = Prefs.sp.getBoolean("tvTouch", false)
+        val mouse = mousepad()
+        // 0 = botones, 1 = panel táctil, 2 = ratón
+        var mode = Prefs.sp.getInt("tvMode", if (Prefs.sp.getBoolean("tvTouch", false)) 1 else 0)
+        if (mode == 2 && !Mouse.ready) mode = 1
         fun paintModes() {
-            for (i in 0 until modes.childCount) (modes.getChildAt(i) as TextView).apply { val on = (i == 1) == touchMode; setTextColor(if (on) Color.WHITE else Pal.text); background = ripple(if (on) round(Pal.accent, 12f) else null, 12f) }
-            padBox.getChildAt(0)?.visibility = if (touchMode) View.GONE else View.VISIBLE
-            touch.visibility = if (touchMode) View.VISIBLE else View.GONE
+            for (i in 0 until modes.childCount) (modes.getChildAt(i) as TextView).apply { val on = i == mode; setTextColor(if (on) Color.WHITE else Pal.text); background = ripple(if (on) round(Pal.accent, 12f) else null, 12f) }
+            padBox.getChildAt(0)?.visibility = if (mode == 0) View.VISIBLE else View.GONE
+            touch.visibility = if (mode == 1) View.VISIBLE else View.GONE
+            mouse.visibility = if (mode == 2) View.VISIBLE else View.GONE
         }
-        listOf(L.t("Botones", "Buttons"), L.t("Panel táctil", "Touchpad")).forEachIndexed { i, t ->
-            modes.addView(a.label(t, 14f, Pal.text, true).apply { gravity = Gravity.CENTER; setPadding(6.dp, 10.dp, 6.dp, 10.dp); setOnClickListener { touchMode = i == 1; Prefs.sp.edit().putBoolean("tvTouch", touchMode).apply(); paintModes() } }, lp(0, WRAP, 1f))
+        fun setMode(m: Int) {
+            if (m == mode) return
+            if (mode == 2) Mouse.hide()
+            if (m == 2 && !Mouse.ready) {
+                Ops.run(a, L.t("Preparando el ratón en la TV", "Setting up the mouse on the TV"), { job -> Mouse.prepare(a, job) }) { err ->
+                    if (err != null) { Dlg(a).title(L.t("No se pudo activar el ratón", "Couldn't turn on the mouse")).message(err.message ?: "").btn(L.t("Entendido", "OK")).show(); return@run }
+                    mode = 2; Prefs.sp.edit().putInt("tvMode", 2).apply(); paintModes()
+                    Snack.show(view, L.t("Listo. Mira la flechita en la TV.", "Done. Look for the arrow on the TV."))
+                }
+                return
+            }
+            mode = m; Prefs.sp.edit().putInt("tvMode", m).apply(); paintModes()
+            if (m == 2) Mouse.show()
+        }
+        listOf(L.t("Botones", "Buttons"), L.t("Panel táctil", "Touchpad"), L.t("Ratón", "Mouse")).forEachIndexed { i, t ->
+            modes.addView(a.label(t, 14f, Pal.text, true).apply { gravity = Gravity.CENTER; setPadding(4.dp, 10.dp, 4.dp, 10.dp); setOnClickListener { setMode(i) } }, lp(0, WRAP, 1f))
         }
         col.addView(modes, lp(MATCH, WRAP).m(t = 20.dp))
         // cruceta
@@ -661,6 +679,7 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a) {
         pad.addView(ok, FrameLayout.LayoutParams(96.dp, 96.dp, Gravity.CENTER))
         padBox.addView(pad, FrameLayout.LayoutParams(270.dp, 270.dp, Gravity.CENTER))
         padBox.addView(touch, FrameLayout.LayoutParams(MATCH, 300.dp))
+        padBox.addView(mouse, FrameLayout.LayoutParams(MATCH, 340.dp))
         col.addView(padBox, lp(MATCH, WRAP).m(t = 18.dp))
         paintModes()
 
@@ -716,7 +735,7 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a) {
         box.setOnTouchListener { v, e ->
             dot.x = e.x - 35f.dp; dot.y = e.y - 35f.dp
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { sx = e.x; sy = e.y; ax = 0f; ay = 0f; t0 = System.currentTimeMillis(); moved = false; dot.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(120).start(); v.postDelayed(hold, 550) }
+                MotionEvent.ACTION_DOWN -> { v.parent?.requestDisallowInterceptTouchEvent(true); sx = e.x; sy = e.y; ax = 0f; ay = 0f; t0 = System.currentTimeMillis(); moved = false; dot.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(120).start(); v.postDelayed(hold, 550) }
                 MotionEvent.ACTION_MOVE -> {
                     ax += e.x - sx; ay += e.y - sy; sx = e.x; sy = e.y
                     if (Math.abs(ax) > 10f.dp || Math.abs(ay) > 10f.dp) { if (!moved) v.removeCallbacks(hold); moved = true }
@@ -730,6 +749,59 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a) {
                     v.removeCallbacks(hold)
                     if (!moved && System.currentTimeMillis() - t0 < 500 && e.actionMasked == MotionEvent.ACTION_UP) { v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); Adb.key(23); dot.animate().scaleX(1.6f).scaleY(1.6f).alpha(0f).setDuration(250).start() }
                     else dot.animate().alpha(0f).setDuration(200).start()
+                }
+            }
+            true
+        }
+        return box
+    }
+
+    /** Modo ratón: un dedo mueve el cursor, toque = clic, dos dedos = desplazar, mantener = clic largo */
+    private fun mousepad(): View {
+        val box = FrameLayout(a).apply { background = round(Pal.card, 28f); elevation = 4f.dp }
+        val hint = a.label(L.t("Desliza un dedo para mover la flechita\nToca = clic  ·  Mantén = clic largo\nDos dedos = subir y bajar",
+            "Slide one finger to move the arrow\nTap = click  ·  Hold = long click\nTwo fingers = scroll"), 14f, Pal.sub).apply { gravity = Gravity.CENTER; setLineSpacing(3f.dp, 1f); setPadding(0, 0, 0, 4.dp) }
+        box.addView(hint, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+        val dot = View(a).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Pal.accentSoft) }; alpha = 0f }
+        box.addView(dot, FrameLayout.LayoutParams(60.dp, 60.dp))
+        val dens = a.resources.displayMetrics.density
+        var lx = 0f; var ly = 0f; var lt = 0L; var t0 = 0L; var dist = 0f; var two = false; var done = false
+        var scx = 0f; var scy = 0f
+        val sendScroll = object : Runnable { override fun run() { if (scx != 0f || scy != 0f) { Mouse.scroll(scx, scy); scx = 0f; scy = 0f }; if (two) box.postDelayed(this, 170) } }
+        val hold = Runnable { if (!done && !two && dist < 10f.dp) { done = true; box.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); Mouse.longClick(); dot.animate().scaleX(1.8f).scaleY(1.8f).alpha(0f).setDuration(400).start() } }
+        fun avg(e: MotionEvent): Pair<Float, Float> { var x = 0f; var y = 0f; for (i in 0 until e.pointerCount) { x += e.getX(i); y += e.getY(i) }; return x / e.pointerCount to y / e.pointerCount }
+        box.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                    lx = e.x; ly = e.y; lt = System.currentTimeMillis(); t0 = lt; dist = 0f; two = false; done = false
+                    dot.x = e.x - 30f.dp; dot.y = e.y - 30f.dp; dot.scaleX = 1f; dot.scaleY = 1f
+                    dot.animate().alpha(1f).setDuration(100).start(); v.postDelayed(hold, 600); Mouse.show()
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> { two = true; v.removeCallbacks(hold); val (x, y) = avg(e); lx = x; ly = y; v.postDelayed(sendScroll, 170) }
+                MotionEvent.ACTION_POINTER_UP -> { val (x, y) = avg(e); lx = x; ly = y }
+                MotionEvent.ACTION_MOVE -> {
+                    val (x, y) = if (two) avg(e) else e.x to e.y
+                    val dx = (x - lx) / dens; val dy = (y - ly) / dens
+                    val now = System.currentTimeMillis(); val dt = (now - lt).coerceAtLeast(1)
+                    dist += Math.hypot((x - lx).toDouble(), (y - ly).toDouble()).toFloat()
+                    lx = x; ly = y; lt = now
+                    if (two) { scx += dx * 3f; scy += dy * 3f }
+                    else {
+                        // más rápido el dedo = más lejos llega (como un ratón de verdad)
+                        val speed = Math.hypot(dx.toDouble(), dy.toDouble()).toFloat() / dt
+                        val gain = 1.5f * (1f + (speed * 1.8f).coerceAtMost(2.5f))
+                        Mouse.move(dx * gain, dy * gain)
+                        dot.x = e.x - 30f.dp; dot.y = e.y - 30f.dp
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.removeCallbacks(hold)
+                    if (two) { v.removeCallbacks(sendScroll); two = false; sendScroll.run() }
+                    else if (!done && e.actionMasked == MotionEvent.ACTION_UP && dist < 10f.dp && System.currentTimeMillis() - t0 < 350) {
+                        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); Mouse.click()
+                        dot.animate().scaleX(1.6f).scaleY(1.6f).alpha(0f).setDuration(250).start()
+                    } else dot.animate().alpha(0f).setDuration(200).start()
                 }
             }
             true
@@ -753,7 +825,7 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a) {
         })
     }
 
-    override fun back(): Boolean { a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); return false }
+    override fun back(): Boolean { a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); if (Mouse.ready) Mouse.hide(); return false }
 }
 
 // =================== APPS DE LA TV ===================

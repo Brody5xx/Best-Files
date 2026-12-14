@@ -51,6 +51,7 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/cursor"))
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
@@ -59,6 +60,15 @@ android {
         checkReleaseBuilds = false
     }
 }
+
+// El ayudante del modo ratón (cursor en la TV) va guardado adentro de Best Files
+val copiarCursor by tasks.registering(Copy::class) {
+    dependsOn(":cursor:assembleRelease")
+    from(rootProject.layout.projectDirectory.file("cursor/build/outputs/apk/release/cursor-release.apk"))
+    into(layout.buildDirectory.dir("generated/cursor"))
+    rename { "cursor.apk" }
+}
+tasks.named("preBuild") { dependsOn(copiarCursor) }
 
 // Las fotos de pantallas (Robolectric) solo se sacan aquí para revisar el diseño; en GitHub no se corren
 tasks.withType<Test>().configureEach {

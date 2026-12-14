@@ -14,4 +14,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "BestFiles"
-include(":app")
+include(":app", ":cursor")

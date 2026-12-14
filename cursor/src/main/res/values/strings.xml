@@ -1,0 +1,4 @@
+<resources>
+    <string name="name">Best Files Cursor</string>
+    <string name="desc">Shows a mouse cursor on the TV, controlled from the Best Files app on your phone.</string>
+</resources>
