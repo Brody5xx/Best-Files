@@ -65,7 +65,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
     private var renameBtn: View? = null
     private var gen = 0
     private val scrollMemory = HashMap<String, Pair<Int, Int>>()
-    private val adapter = FileAdapter({ it, p -> click(it, p) }, { it, p -> longClick(it, p) }, if (mode is Mode.TrashBin) ::trashSub else if (mode is Mode.Search) ::searchSub
+    private val adapter: FileAdapter = FileAdapter({ it, p -> click(it, p) }, { it, p -> longClick(it, p) }, if (mode is Mode.TrashBin) ::trashSub else if (mode is Mode.Search) ::searchSub
         else if (mode is Mode.Finder && mode.find != Find.RECENT) ::findSub else null)
 
     private val isFolder get() = mode is Mode.Folder
@@ -109,6 +109,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         rv.clipToPadding = false
         rv.setPadding(8.dp, 0, 8.dp, 110.dp)
         rv.adapter = adapter
+        adapter.onThumb = { it, _ -> rv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); peek(it) }
         rv.itemAnimator?.changeDuration = 120
         val set = AnimationSet(true).apply {
             addAnimation(AlphaAnimation(0f, 1f)); addAnimation(TranslateAnimation(0f, 0f, 18f.dp, 0f))
@@ -524,8 +525,26 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
 
     private fun longClick(it: FItem, p: Int) {
         rv.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        // con cosas ya marcadas, mantener presionado abre el archivo para revisarlo (no cambia lo marcado)
+        if (adapter.selecting && !it.isDir && peek(it)) return
         if (!adapter.selecting) startSelection()
         toggle(it, p)
+        if (!Prefs.sp.getBoolean("peekTip", false) && !adapter.grid && !it.isDir) {
+            Prefs.sp.edit().putBoolean("peekTip", true).apply()
+            Snack.show(view, L.t("Consejo: toca la foto pequeña para verla, o mantén presionado un archivo para abrirlo, sin perder lo marcado.", "Tip: tap the small picture to view it, or long-press a file to open it, without losing your selection."))
+        }
+    }
+
+    /** Ver un archivo sin tocar la selección. Devuelve false si no se puede ver aquí */
+    private fun peek(it: FItem): Boolean {
+        if (it.isDir) return false
+        val e = it.extra as? Trash.Entry
+        val name = e?.name ?: it.name
+        val k = kindOf(name, false)
+        val viewable = k == Kind.IMAGE || k == Kind.VIDEO || k == Kind.AUDIO || k == Kind.PDF || k == Kind.TEXT || ((k == Kind.DOC || k == Kind.BOOK) && DocView.canOpen(name) && e == null)
+        if (!viewable) { if (e == null) Open.with(a, it.file) else return false; return true }
+        if (e != null) ViewerActivity.open(a, e.file, name = e.name) else ViewerActivity.open(a, it.file)
+        return true
     }
 
     private fun toggle(it: FItem, p: Int) {
