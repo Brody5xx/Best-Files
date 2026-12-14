@@ -108,6 +108,10 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         if (intent?.getBooleanExtra("music", false) == true && hasAccess() && stack.lastOrNull() !is NowPlayingScreen) push(NowPlayingScreen(this))
+        if (intent?.getBooleanExtra("tv", false) == true && hasAccess() && stack.lastOrNull() !is TvScreen) push(TvScreen(this))
+        if (intent?.getBooleanExtra("tvremote", false) == true && hasAccess() && stack.lastOrNull() !is RemoteCtlScreen) {
+            if (Adb.connected) push(RemoteCtlScreen(this)) else push(TvScreen(this))
+        }
     }
 
     override fun onUserLeaveHint() { super.onUserLeaveHint(); Vault.unlocked = false; AppLock.need = true }

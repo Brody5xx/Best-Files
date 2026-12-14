@@ -39,6 +39,9 @@ object Adb {
 
     @Volatile var dadb: Dadb? = null
     @Volatile var device: Device? = null
+    @Volatile var lastDevice: Device? = null
+    val listeners = ArrayList<() -> Unit>()
+    fun notifyUi() = Ops.main.post { listeners.toList().forEach { it() } }
     val ex = Executors.newSingleThreadExecutor()   // las órdenes van en fila, en orden
     val connected get() = dadb != null
 
@@ -62,7 +65,7 @@ object Adb {
             ?: d.shell("getprop ro.product.model").output.trim().ifEmpty { host }
         dadb = d
         val dev = Device(name, host, port, tls)
-        device = dev
+        device = dev; lastDevice = dev
         save(dev)
         return dev
     }
@@ -257,7 +260,7 @@ class TvScreen(a: MainActivity) : Screen(a) {
     }
 
     private fun deviceCard(): View {
-        val dev = Adb.device ?: Adb.saved().firstOrNull()
+        val dev = Adb.device ?: Adb.lastDevice ?: Adb.saved().firstOrNull()
         val card = a.vbox().apply {
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Pal.accent, Pal.accent2)).apply { cornerRadius = 26f.dp }
             setPadding(20.dp, 20.dp, 20.dp, 20.dp); elevation = 6f.dp
@@ -279,7 +282,7 @@ class TvScreen(a: MainActivity) : Screen(a) {
             val b = a.label(if (Adb.connected) L.t("Desconectar", "Disconnect") else L.t("Conectar", "Connect"), 15f, if (Adb.connected) Color.WHITE else Pal.accent, true).apply {
                 gravity = Gravity.CENTER; setPadding(16.dp, 13.dp, 16.dp, 13.dp)
                 background = ripple(if (Adb.connected) round(0x33FFFFFF, 18f) else round(Color.WHITE, 18f), 18f)
-                setOnClickListener { if (Adb.connected) { Ops.io.execute { Adb.disconnect() }; Adb.device = null; build() } else connect(dev.host, dev.port, dev.tls) }
+                setOnClickListener { if (Adb.connected) { TvService.stop(a); Ops.io.execute { Adb.disconnect() }; Adb.device = null; build() } else connect(dev.host, dev.port, dev.tls) }
                 press()
             }
             card.addView(b, lp(MATCH, WRAP).m(t = 18.dp))
@@ -366,6 +369,19 @@ class TvScreen(a: MainActivity) : Screen(a) {
         d.show(); et.requestFocus()
     }
 
+    private val uiListener: () -> Unit = { if (view.isAttachedToWindow) build() }
+    init { Adb.listeners.add(uiListener) }
+
+    private fun connected(dev: Adb.Device) {
+        if (android.os.Build.VERSION.SDK_INT >= 33 && a.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            a.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 6)
+        TvService.start(a)
+        build()
+        Snack.show(view, L.t("Conectado a ", "Connected to ") + dev.name + L.t(". Se queda conectada aunque salgas de la app.", ". It stays connected even if you leave the app."))
+    }
+
+    override fun back(): Boolean { Adb.listeners.remove(uiListener); return false }
+
     private fun pairDialog() {
         val hp = a.inputField("", L.t("IP y puerto (ej. 192.168.1.50:37123)", "IP and port (e.g. 192.168.1.50:37123)")).apply { inputType = android.text.InputType.TYPE_CLASS_TEXT }
         val code = a.inputField("", L.t("Código de 6 números", "6-digit code")).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
@@ -398,7 +414,7 @@ class TvScreen(a: MainActivity) : Screen(a) {
         Ops.io.execute {
             try {
                 val dev = work()
-                Ops.main.post { wait.dismiss(); build(); Snack.show(view, L.t("Conectado a ", "Connected to ") + dev.name) }
+                Ops.main.post { wait.dismiss(); connected(dev) }
             } catch (e: Throwable) {
                 Ops.main.post {
                     wait.dismiss()
@@ -423,7 +439,7 @@ class TvScreen(a: MainActivity) : Screen(a) {
         Ops.io.execute {
             try {
                 val dev = Adb.connect(a, host, port)
-                Ops.main.post { wait.dismiss(); build(); Snack.show(view, L.t("Conectado a ", "Connected to ") + dev.name) }
+                Ops.main.post { wait.dismiss(); connected(dev) }
             } catch (e: Throwable) {
                 Ops.main.post {
                     wait.dismiss()
