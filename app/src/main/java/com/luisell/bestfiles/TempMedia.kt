@@ -47,9 +47,9 @@ object TempMedia {
         var on: Boolean get() = Prefs.sp.getBoolean("tmp_$key", true); set(v) { Prefs.sp.edit().putBoolean("tmp_$key", v).apply() }
     }
 
-    class Item(val path: String, val until: Long, val type: String) {
-        fun json(): JSONObject = JSONObject().put("p", path).put("u", until).put("t", type)
-        companion object { fun of(j: JSONObject) = Item(j.optString("p"), j.optLong("u"), j.optString("t")) }
+    class Item(val path: String, val until: Long, val type: String, val orig: String = "") {
+        fun json(): JSONObject = JSONObject().put("p", path).put("u", until).put("t", type).put("o", orig)
+        companion object { fun of(j: JSONObject) = Item(j.optString("p"), j.optLong("u"), j.optString("t"), j.optString("o")) }
     }
 
     /** Opciones de tiempo (minutos). 0 = guardar para siempre */
@@ -57,6 +57,10 @@ object TempMedia {
 
     var enabled: Boolean get() = Prefs.sp.getBoolean("tmp_on", false); set(v) { Prefs.sp.edit().putBoolean("tmp_on", v).apply() }
     var toTrash: Boolean get() = Prefs.sp.getBoolean("tmp_trash", true); set(v) { Prefs.sp.edit().putBoolean("tmp_trash", v).apply() }
+    /** Mover los temporales a una carpeta que Google Fotos no respalda, para que no se suban a la nube */
+    var noCloud: Boolean get() = Prefs.sp.getBoolean("tmp_nocloud", true); set(v) { Prefs.sp.edit().putBoolean("tmp_nocloud", v).apply() }
+    fun tempDir(video: Boolean) = File(Storage.root, if (video) "Movies/Temporales" else "Pictures/Temporales")
+    private fun isTemp(f: File) = f.parentFile?.name == "Temporales"
 
     fun classify(path: String, video: Boolean): Type? {
         val p = path.lowercase(); val n = p.substringAfterLast('/')
@@ -77,11 +81,32 @@ object TempMedia {
     @Synchronized private fun save(l: List<Item>) = Prefs.sp.edit().putString("tmp_list", JSONArray().apply { l.forEach { put(it.json()) } }.toString()).apply()
 
     @Synchronized fun keepFor(c: Context, path: String, minutes: Int, type: Type) {
+        val old = all().firstOrNull { it.path == path }
         val rest = all().filter { it.path != path }
-        save(if (minutes <= 0) rest else rest + Item(path, System.currentTimeMillis() + minutes * 60_000L, type.key))
+        if (minutes <= 0) { save(rest); schedule(c); return }
+        var now = path; var orig = old?.orig ?: ""
+        val f = File(path)
+        // para que Google Fotos no lo suba: a la carpeta Temporales (se respalda solo la Cámara y las carpetas que tú activas)
+        if (noCloud && f.exists() && !isTemp(f)) {
+            val dir = tempDir(type == Type.REC || type == Type.VIDEO).apply { mkdirs() }
+            val d = Ops.unique(dir, f.name)
+            if (f.renameTo(d)) { d.setLastModified(f.lastModified()); orig = path; now = d.absolutePath; Ops.scan(c, listOf(f, d)) }
+        }
+        save(rest + Item(now, System.currentTimeMillis() + minutes * 60_000L, type.key, orig))
         schedule(c)
     }
-    @Synchronized fun keepForever(c: Context, path: String) { save(all().filter { it.path != path }); schedule(c) }
+
+    /** Guardar para siempre (si se había movido a Temporales, vuelve a su carpeta) */
+    @Synchronized fun keepForever(c: Context, path: String) {
+        val it = all().firstOrNull { it.path == path }
+        save(all().filter { it.path != path })
+        val f = File(path)
+        if (it != null && it.orig.isNotEmpty() && f.exists() && isTemp(f)) {
+            val back = File(it.orig).parentFile?.apply { mkdirs() }
+            if (back != null) { val d = Ops.unique(back, File(it.orig).name); if (f.renameTo(d)) { d.setLastModified(f.lastModified()); Ops.scan(c, listOf(f, d)) } }
+        }
+        schedule(c)
+    }
 
     /** Borra lo que ya se venció y programa la próxima alarma */
     @Synchronized fun expire(c: Context) {
@@ -192,7 +217,7 @@ class MediaWatchService : Service() {
                         if (!seen.add(id)) continue
                         val p = c.getString(1) ?: continue
                         if (c.getLong(3) <= 0) { seen.remove(id); continue }    // todavía se está guardando
-                        if (p.contains("/.") || p.contains(" (720p)") || p.contains("(reducida)")) continue
+                        if (p.contains("/.") || p.contains(" (720p)") || p.contains("(reducida)") || p.contains("/Temporales/")) continue
                         val t = TempMedia.classify(p, video) ?: continue
                         if (t.on) found.add(File(p) to t)
                     }
@@ -349,6 +374,12 @@ class TempScreen(a: MainActivity) : Screen(a) {
             r.addView(sw(t.on) { t.on = it })
             types.addView(r, lp(MATCH, WRAP))
         }
+        val nr = a.hbox().apply { setPadding(12.dp, 10.dp, 10.dp, 10.dp) }
+        val nt = a.vbox()
+        nt.addView(a.label(L.t("Que no se suban a Google Fotos", "Keep them out of Google Photos"), 15f, Pal.text))
+        nt.addView(a.label(L.t("Al elegir un tiempo, el archivo pasa a la carpeta Temporales, que Google Fotos no respalda. Si tocas Guardar, vuelve a su carpeta.", "When you pick a time, the file moves to the Temporales folder, which Google Photos doesn't back up. If you tap Keep, it goes back to its folder."), 12f, Pal.sub), lp(MATCH, WRAP).m(t = 2.dp))
+        nr.addView(nt, lp(0, WRAP, 1f)); nr.addView(sw(TempMedia.noCloud) { TempMedia.noCloud = it })
+        types.addView(nr, lp(MATCH, WRAP))
         val tr = a.hbox().apply { setPadding(12.dp, 10.dp, 10.dp, 10.dp) }
         val tt = a.vbox()
         tt.addView(a.label(L.t("Mandar a la papelera", "Send to trash"), 15f, Pal.text))

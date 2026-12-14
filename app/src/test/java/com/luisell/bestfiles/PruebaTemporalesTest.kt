@@ -55,12 +55,19 @@ class PruebaTemporalesTest {
         shot(panel, 1080, 1200, "106_panel")
         find(panel, "10 min")!!.performClick()
         val it = TempMedia.all().first()
-        println("elegido: ${File(it.path).name} se borra en ${TempMedia.left(it.until)}")
-        assertTrue(it.until - System.currentTimeMillis() in 590_000..600_000)
+        println("elegido: ${it.path.substringAfter("files/")} (antes en ${it.orig.substringAfter("files/")}) se borra en ${TempMedia.left(it.until)}")
+        assertTrue(it.path.contains("/Pictures/Temporales/") && !f.exists())
+        // guardar para siempre: vuelve a su carpeta
+        TempMedia.keepForever(ctx, it.path)
+        println("guardar -> volvió: ${f.exists()}")
+        assertTrue(f.exists())
+        TempMedia.keepFor(ctx, f.absolutePath, 10, TempMedia.Type.SHOT)
+        val it2 = TempMedia.all().first()
+        assertTrue(it2.until - System.currentTimeMillis() in 590_000..600_000)
         // como si pasaran los 10 minutos
-        Prefs.sp.edit().putString("tmp_list", "[{\"p\":\"${f.absolutePath}\",\"u\":${System.currentTimeMillis() - 1000},\"t\":\"shot\"}]").apply()
+        Prefs.sp.edit().putString("tmp_list", "[{\"p\":\"${it2.path}\",\"u\":${System.currentTimeMillis() - 1000},\"t\":\"shot\"}]").apply()
         TempMedia.expire(ctx)
-        println("después de vencerse: existe=${f.exists()}  en la papelera=${Trash.load().map { it.name }}  pendientes=${TempMedia.all().size}")
+        println("después de vencerse: existe=${File(it2.path).exists() || f.exists()}  en la papelera=${Trash.load().map { it.name }}  pendientes=${TempMedia.all().size}")
         assertTrue(!f.exists() && Trash.load().any { it.name == f.name })
         // la pantalla de temporales con uno pendiente
         val f2 = File(dir, "Screenshot_20261214_152000.jpg"); f.parentFile!!.mkdirs(); f2.outputStream().use { bm.compress(Bitmap.CompressFormat.JPEG, 90, it) }
