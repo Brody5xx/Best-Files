@@ -258,6 +258,14 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         // encabezado
         val head = a.hbox().apply { setPadding(4.dp, 10.dp, 0, 10.dp) }
         head.addView(a.label("Best Files", 28f, Pal.text, true), lp(0, WRAP, 1f))
+        // control remoto: abre directo el control de la TV que esté lista
+        head.addView(a.iconBtn("remote") {
+            when {
+                Adb.connected -> a.push(RemoteCtlScreen(a))
+                Samsung.linked && Adb.lastDevice == null && Adb.saved().isEmpty() -> a.push(SamsungScreen(a))
+                else -> a.push(TvScreen(a))
+            }
+        })
         head.addView(a.iconBtn("help") { a.push(GuideScreen(a)) })
         head.addView(a.iconBtn("settings") { a.push(SettingsScreen(a)) })
         col.addView(head, lp(MATCH, WRAP))

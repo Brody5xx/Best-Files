@@ -256,6 +256,7 @@ class TvScreen(a: MainActivity) : Screen(a) {
         col.removeAllViews()
         col.addView(deviceCard(), lp(MATCH, WRAP).m(t = 4.dp))
         if (Adb.connected) tools() else finder()
+        samsungSection()
         for (i in 0 until col.childCount) col.getChildAt(i).popIn(50L * i, 16f)
     }
 
@@ -452,6 +453,16 @@ class TvScreen(a: MainActivity) : Screen(a) {
         }
     }
 
+    /** TV Samsung (sin Android) y barra de sonido */
+    private fun samsungSection() {
+        col.addView(section(L.t("TV Samsung y barra de sonido", "Samsung TV and soundbar")))
+        val card = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
+        val t = Samsung.tv
+        if (t != null) card.addView(devRow(t.name, L.t("Prender, apagar, fuente, volumen y apps", "Power, source, volume and apps")) { a.push(SamsungScreen(a)) })
+        else card.addView(devRow(L.t("Agregar TV Samsung", "Add Samsung TV"), L.t("Para prender, apagar, cambiar HDMI y el volumen de la barra de sonido", "To power on/off, switch HDMI and control the soundbar volume")) { SamsungScreen.find(a) { build() } })
+        col.addView(card, lp(MATCH, WRAP))
+    }
+
     private fun tools() {
         val others = Adb.saved().filter { it.host != Adb.device?.host }
         if (others.isNotEmpty()) {
@@ -591,9 +602,9 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a) {
     private fun btn(icon: String, code: Int, size: Int = 60, bg: Int = Pal.card, fg: Int = Pal.text, repeat: Boolean = false): View {
         val v = FrameLayout(a).apply { background = ripple(round(bg, size / 2f), size / 2f); elevation = 2f.dp }
         v.addView(ImageView(a).apply { setImageDrawable(Ic(icon, fg, 2f)) }, FrameLayout.LayoutParams((size * 0.42f).toInt().dp, (size * 0.42f).toInt().dp, Gravity.CENTER))
-        v.setOnClickListener { it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); Adb.key(code) }
+        v.setOnClickListener { it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); keyOrVol(code) }
         if (repeat) v.setOnLongClickListener { x ->
-            val r = object : Runnable { override fun run() { if (x.isPressed) { Adb.key(code); x.postDelayed(this, 130) } } }
+            val r = object : Runnable { override fun run() { if (x.isPressed) { keyOrVol(code); x.postDelayed(this, 130) } } }
             r.run(); true
         }
         v.press(0.88f)
@@ -624,6 +635,7 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a) {
         r1.addView(btn("list", 82).apply { (layoutParams as LinearLayout.LayoutParams).setMargins(10.dp, 0, 10.dp, 0) })
         r1.addView(btn("settings", 176).apply { (layoutParams as LinearLayout.LayoutParams).setMargins(10.dp, 0, 10.dp, 0) })
         col.addView(TvExtra.launcherRow(a), lp(MATCH, WRAP).m(t = 4.dp, b = 14.dp))
+        if (Samsung.linked) col.addView(samsungRow(), lp(MATCH, WRAP).m(b = 14.dp))
         col.addView(r1, lp(MATCH, WRAP).m(t = 10.dp))
 
         // botones o panel táctil
@@ -686,6 +698,7 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a) {
         // volumen y reproducción
         val r2 = a.hbox().apply { gravity = Gravity.CENTER }
         for ((ic, code) in listOf("voldown" to 25, "mute" to 164, "volup" to 24)) r2.addView(btn(ic, code, 58, repeat = code != 164).apply { (layoutParams as LinearLayout.LayoutParams).setMargins(12.dp, 0, 12.dp, 0) })
+        if (Samsung.linked) Samsung.connect()
         col.addView(r2, lp(MATCH, WRAP).m(t = 28.dp))
         val r3 = a.hbox().apply { gravity = Gravity.CENTER }
         for ((ic, code) in listOf("prev" to 89, "play" to 85, "next" to 90)) r3.addView(btn(ic, code, 58).apply { (layoutParams as LinearLayout.LayoutParams).setMargins(12.dp, 0, 12.dp, 0) })
@@ -754,6 +767,34 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a) {
             true
         }
         return box
+    }
+
+    /** El volumen va a la TV Samsung (y su barra de sonido) si así lo elegiste */
+    private fun keyOrVol(code: Int) {
+        val sam = when (code) { 24 -> "KEY_VOLUP"; 25 -> "KEY_VOLDOWN"; 164 -> "KEY_MUTE"; else -> null }
+        if (sam != null && Samsung.volHere) Samsung.key(sam) else Adb.key(code)
+    }
+
+    /** Fila de la TV Samsung dentro del mismo control: prender/apagar, fuente y el control completo */
+    private fun samsungRow(): View {
+        val row = a.hbox().apply { background = round(Pal.card, 18f); setPadding(14.dp, 8.dp, 8.dp, 8.dp) }
+        val tc = a.vbox()
+        tc.addView(a.label(Samsung.tv?.name ?: "Samsung TV", 14.5f, Pal.text, true, 1))
+        val sw = a.label("", 12f, Pal.accent, lines = 2)
+        fun paint() { sw.text = if (Samsung.volHere) L.t("Volumen: Samsung y barra (toca para cambiar)", "Volume: Samsung and soundbar (tap to change)") else L.t("Volumen: este aparato (toca para cambiar)", "Volume: this device (tap to change)") }
+        paint()
+        sw.setOnClickListener { Samsung.volHere = !Samsung.volHere; paint() }
+        tc.addView(sw, lp(MATCH, WRAP).m(t = 2.dp))
+        row.addView(tc, lp(0, WRAP, 1f))
+        fun b(icon: String, color: Int, act: (View) -> Unit) = FrameLayout(a).apply {
+            background = ripple(round(Pal.bg, 22f), 22f)
+            addView(ImageView(a).apply { setImageDrawable(Ic(icon, color, 2f)) }, FrameLayout.LayoutParams(22.dp, 22.dp, Gravity.CENTER))
+            setOnClickListener { it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); act(it) }; press(0.9f)
+        }
+        row.addView(b("power", Pal.danger) { Samsung.power { w -> Snack.show(view, if (w) L.t("Prendiendo la TV Samsung...", "Turning the Samsung TV on...") else L.t("Apagando la TV Samsung", "Turning the Samsung TV off")) } }, lp(44.dp, 44.dp).m(l = 6.dp))
+        row.addView(b("hdmi", Pal.text) { Samsung.key("KEY_SOURCE") }, lp(44.dp, 44.dp).m(l = 6.dp))
+        row.addView(b("remote", Pal.accent) { a.push(SamsungScreen(a)) }, lp(44.dp, 44.dp).m(l = 6.dp))
+        return row
     }
 
     /** Modo ratón: un dedo mueve el cursor, toque = clic, dos dedos = desplazar, mantener = clic largo */
