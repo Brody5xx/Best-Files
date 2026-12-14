@@ -626,6 +626,7 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a), VolumeKeys {
         titleBox.addView(a.label(Adb.device?.name ?: L.t("Control remoto", "Remote"), 20f, Pal.text, true, 1), lp(WRAP, WRAP).m(r = 6.dp))
         if (Adb.saved().size > 1) titleBox.addView(ImageView(a).apply { setImageDrawable(Ic("chev", Pal.sub)); rotation = 90f }, lp(16.dp, 16.dp))
         bar.addView(titleBox, lp(0, WRAP, 1f))
+        bar.addView(a.iconBtn("clock") { a.push(TimersScreen(a)) })
         bar.addView(a.iconBtn("mic", Pal.accent) { Voice.listen(a) { view } })
         bar.addView(a.iconBtn("power", Pal.danger) { Adb.key(26) })
         outer.addView(bar, lp(MATCH, WRAP))

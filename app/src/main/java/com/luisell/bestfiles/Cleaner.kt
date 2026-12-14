@@ -49,7 +49,10 @@ class CleanerScreen(a: MainActivity) : Screen(a) {
         Group("old", "download", 0xFF0EA5E9.toInt(), L.t("Descargas viejas", "Old downloads"), L.t("En Descargas, de hace más de 3 meses", "In Downloads, older than 3 months"), false),
         Group("empty", "folder", 0xFF64748B.toInt(), L.t("Carpetas vacías", "Empty folders"), L.t("No tienen nada adentro", "Nothing inside"), true),
         Group("cache", "trash", 0xFF8B5CF6.toInt(), L.t("Caché de Best Files", "Best Files cache"), L.t("Archivos temporales de esta app", "This app's temporary files"), true),
+        Group("trash", "trash", 0xFFE5484D.toInt(), L.t("Vaciar la papelera", "Empty the trash"), L.t("Lo que ya borraste antes", "What you already deleted"), true),
+        Group("similar", "gallery", 0xFF22B07D.toInt(), L.t("Fotos parecidas", "Similar photos"), L.t("Se deja la mejor de cada grupo. Revísalas primero", "The best of each group is kept. Check them first"), false),
     )
+    private var videoSave = 0L
 
     private val col = a.vbox().apply { setPadding(16.dp, 0, 16.dp, 40.dp); gravity = Gravity.CENTER_HORIZONTAL }
     private val ring = Ring(a)
@@ -102,6 +105,7 @@ class CleanerScreen(a: MainActivity) : Screen(a) {
                 g.items = try { find(ctx, g.id) } catch (_: Exception) { emptyList() }
                 g.cached = g.size
             }
+            videoSave = try { bigVideoSaving(ctx) } catch (_: Exception) { 0L }
             Ops.main.post { if (alive) showResults() }
         }.start()
     }
@@ -144,7 +148,27 @@ class CleanerScreen(a: MainActivity) : Screen(a) {
         }
         "empty" -> Finder.load(c, Find.EMPTY) { !alive }.map { it.file }
         "cache" -> (c.cacheDir.listFiles() ?: emptyArray()).toList()
+        "trash" -> Trash.load().map { it.file }
+        "similar" -> {
+            val all = Similar.find(c) { !alive }
+            all.filterIndexed { i, it -> i > 0 && all[i - 1].extra == it.extra }.map { it.file }
+        }
         else -> emptyList()
+    }
+
+    /** Cuánto se ahorraría reduciendo los videos grandes a 720p */
+    private fun bigVideoSaving(c: Context): Long {
+        var sum = 0L
+        c.contentResolver.query(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, arrayOf(android.provider.MediaStore.Video.Media.SIZE, android.provider.MediaStore.Video.Media.DURATION, android.provider.MediaStore.Video.Media.DATA), null, null, null)?.use { cur ->
+            while (cur.moveToNext()) {
+                val p = cur.getString(2) ?: continue
+                if (p.startsWith(Trash.dir.absolutePath) || p.contains("(720p)")) continue
+                val size = cur.getLong(0); val d = cur.getLong(1)
+                val after = if (d <= 0) size / 4 else minOf(size, d / 1000 * (2_500_000L + 128_000L) / 8)
+                if (size - after > 15L * 1024 * 1024) sum += size - after
+            }
+        }
+        return sum
     }
 
     private fun total() = groups.filter { it.check?.isChecked == true }.sumOf { it.cached }
@@ -158,7 +182,7 @@ class CleanerScreen(a: MainActivity) : Screen(a) {
         list.removeAllViews()
         groups.forEachIndexed { i, g ->
             val r = a.hbox().apply { setPadding(8.dp, 10.dp, 10.dp, 10.dp); background = ripple(null, 16f) }
-            val cb = a.checkRow("", g.items.isNotEmpty() && g.id != "old").apply { isEnabled = g.items.isNotEmpty(); setOnCheckedChangeListener { _, _ -> updateGo() } }
+            val cb = a.checkRow("", g.items.isNotEmpty() && g.id != "old" && g.id != "similar").apply { isEnabled = g.items.isNotEmpty(); setOnCheckedChangeListener { _, _ -> updateGo() } }
             g.check = cb
             r.addView(cb, lp(WRAP, WRAP))
             val ic = FrameLayout(a).apply { background = round(g.color and 0x00FFFFFF or 0x24000000, 12f) }
@@ -170,10 +194,28 @@ class CleanerScreen(a: MainActivity) : Screen(a) {
             r.addView(tc, lp(0, WRAP, 1f))
             r.addView(a.label(fmtSize(g.cached), 13.5f, if (g.items.isEmpty()) Pal.sub else Pal.text, true), lp(WRAP, WRAP).m(l = 8.dp))
             if (g.items.isNotEmpty() && g.id != "cache") r.setOnClickListener {
-                a.push(FilesScreen(a, Mode.Items(g.title, g.items.map { FItem(it) })))
+                when (g.id) {
+                    "trash" -> a.push(FilesScreen(a, Mode.TrashBin))
+                    "similar" -> a.push(FilesScreen(a, Mode.Finder(Find.SIMILAR)))
+                    else -> a.push(FilesScreen(a, Mode.Items(g.title, g.items.map { FItem(it) })))
+                }
             }
             list.addView(r, lp(MATCH, WRAP))
             r.popIn(60L * i, 10f)
+        }
+        if (videoSave > 0) {
+            val r = a.hbox().apply { setPadding(14.dp, 12.dp, 10.dp, 12.dp); background = ripple(round(0x1AE5484D, 16f), 16f); gravity = Gravity.CENTER_VERTICAL }
+            val ic = FrameLayout(a).apply { background = round(0x24E5484D, 12f) }
+            ic.addView(ImageView(a).apply { setImageDrawable(Ic("video", 0xFFE5484D.toInt())) }, FrameLayout.LayoutParams(20.dp, 20.dp, Gravity.CENTER))
+            r.addView(ic, lp(38.dp, 38.dp).m(r = 12.dp))
+            val tc = a.vbox()
+            tc.addView(a.label(L.t("Videos grandes", "Big videos"), 15f, Pal.text, lines = 1))
+            tc.addView(a.label(L.t("Reduciéndolos a 720p ahorras ~", "Shrinking them to 720p saves ~") + fmtSize(videoSave), 12f, Pal.sub, lines = 2), lp(MATCH, WRAP).m(t = 3.dp))
+            r.addView(tc, lp(0, WRAP, 1f))
+            r.addView(ImageView(a).apply { setImageDrawable(Ic("chev", Pal.sub)) }, lp(18.dp, 18.dp))
+            r.setOnClickListener { a.push(BigVideosScreen(a)) }
+            list.addView(r, lp(MATCH, WRAP).m(t = 6.dp))
+            r.popIn(60L * groups.size, 10f)
         }
         list.addView(a.label(L.t("Toca un grupo para ver los archivos uno por uno.", "Tap a group to see the files one by one."), 12f, Pal.sub).apply { setPadding(12.dp, 6.dp, 12.dp, 10.dp) })
         updateGo()
@@ -191,14 +233,15 @@ class CleanerScreen(a: MainActivity) : Screen(a) {
         if (sel.isEmpty()) return
         val t = total()
         Dlg(a).title(L.t("¿Limpiar ${fmtSize(t)}?", "Clean ${fmtSize(t)}?"))
-            .message(L.t("Las copias, APKs y descargas van a la Papelera (se pueden recuperar 30 días). La basura, carpetas vacías y caché se borran directo.",
-                "Copies, APKs and downloads go to the Trash (recoverable for 30 days). Junk, empty folders and cache are deleted right away."))
+            .message(L.t("Las copias, fotos parecidas, APKs y descargas van a la Papelera (se pueden recuperar 30 días). La basura, carpetas vacías, caché y lo que ya estaba en la papelera se borran para siempre.",
+                "Copies, similar photos, APKs and downloads go to the Trash (recoverable for 30 days). Junk, empty folders, cache and what was already in the trash are deleted forever."))
             .btn(L.t("Cancelar", "Cancel"), Pal.sub)
             .btn(L.t("Limpiar", "Clean")) {
                 var old: List<File> = emptyList()
                 Ops.run(a, L.t("Limpiando", "Cleaning"), { job ->
-                    old = Ops.filePaths(sel.filter { it.id != "cache" }.flatMap { it.items })
+                    old = Ops.filePaths(sel.filter { it.id != "cache" && it.id != "trash" }.flatMap { it.items })
                     for (g in sel) {
+                        if (g.id == "trash") { Trash.remove(Trash.load(), job); continue }
                         val ex = g.items.filter { it.exists() }
                         if (g.forever) Ops.deleteForever(ex, job) else Trash.put(ex, job)
                     }

@@ -498,7 +498,8 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
 
     // ---------- Tocar ----------
     private fun click(it: FItem, p: Int) {
-        if (adapter.selecting || isTrash) { toggle(it, p); return }
+        if (adapter.selecting) { toggle(it, p); return }
+        if (isTrash) { trashPreview(it); return }
         if (it.isDir) {
             if (isFolder) { saveScroll(); loadFolder(it.file, 1) }
             else a.push(FilesScreen(a, Mode.Folder(it.file)))
@@ -950,6 +951,43 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
     private fun searchSub(it: FItem): String = (it.extra as? String)?.let { s -> s + "  ·  " } .orEmpty() + (it.file.parent ?: "").removePrefix(Storage.root.absolutePath).ifEmpty { "/" }
 
     private fun trashEntries() = adapter.selectedItems().mapNotNull { it.extra as? Trash.Entry }
+
+    /** Vista previa en la papelera: ver la foto o el video antes de recuperar o borrar */
+    private fun trashPreview(it: FItem) {
+        val e = it.extra as? Trash.Entry ?: return
+        val kind = if (e.isDir) Kind.FOLDER else kindOf(e.name, false)
+        val box = a.vbox()
+        if (!e.isDir && Thumbs.has(kind)) {
+            val fr = FrameLayout(a).apply { background = round(0xFF111318.toInt(), 18f); clipToOutline = true; outlineProvider = RoundOutline(18f.dp) }
+            val iv = ImageView(a).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+            fr.addView(iv, FrameLayout.LayoutParams(MATCH, MATCH))
+            if (kind == Kind.VIDEO || kind == Kind.AUDIO) fr.addView(ImageView(a).apply { setImageDrawable(Ic("play", Color.WHITE, 2.4f)); background = round(0x66000000, 30f); setPadding(14.dp, 14.dp, 14.dp, 14.dp) }, FrameLayout.LayoutParams(60.dp, 60.dp, Gravity.CENTER))
+            Thumbs.load(iv, e.file, kind, 900) { ok -> if (!ok) iv.setImageDrawable(Ic(kind.icon, kind.color, 1.6f)) }
+            if (kind == Kind.IMAGE || kind == Kind.VIDEO || kind == Kind.AUDIO || kind == Kind.PDF) fr.setOnClickListener { ViewerActivity.open(a, e.file, name = e.name) }
+            box.addView(fr, lp(MATCH, 260.dp))
+            fr.alpha = 0f; fr.scaleX = 0.92f; fr.scaleY = 0.92f; fr.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(260).start()
+        } else box.addView(ImageView(a).apply { setImageDrawable(Ic(kind.icon, kind.color, 1.6f)) }, lp(72.dp, 72.dp).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        val left = Trash.DAYS - ((System.currentTimeMillis() - e.time) / 86_400_000L).toInt()
+        fun info(k: String, v: String) { val r = a.hbox(); r.addView(a.label(k, 13f, Pal.sub), lp(96.dp, WRAP)); r.addView(a.label(v, 13f, Pal.text, lines = 3), lp(0, WRAP, 1f)); box.addView(r, lp(MATCH, WRAP).m(t = 8.dp)) }
+        box.getChildAt(0).let { (it.layoutParams as? android.widget.LinearLayout.LayoutParams)?.bottomMargin = 6.dp }
+        info(L.t("Tamaño", "Size"), fmtSize(e.size))
+        info(L.t("Estaba en", "Was in"), (File(e.orig).parent ?: "").removePrefix(Storage.root.absolutePath).ifEmpty { "/" })
+        info(L.t("Borrado", "Deleted"), fmtDate(e.time))
+        info(L.t("Se borra en", "Gone in"), L.t("$left días", "$left days"))
+        val d = Dlg(a).title(e.name)
+        d.add(box)
+        d.btn(L.t("Borrar ya", "Delete now"), Pal.danger) {
+            Ops.run(a, L.t("Borrando", "Deleting"), { job -> Trash.remove(listOf(e), job) }) { refresh() }
+        }
+        d.btn(L.t("Recuperar", "Restore")) {
+            var back: List<File> = emptyList()
+            Ops.run(a, L.t("Restaurando", "Restoring"), { job -> back = Trash.restore(listOf(e), job) }) { err ->
+                Ops.scan(ctx, back); refresh()
+                if (err == null) Snack.show(view, L.t("Recuperado en su carpeta: ", "Restored to its folder: ") + e.name)
+            }
+        }
+        d.show()
+    }
 
     private fun restoreSel() {
         val e = trashEntries()

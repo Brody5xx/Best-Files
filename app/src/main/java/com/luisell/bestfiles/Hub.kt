@@ -190,14 +190,17 @@ object Scenes {
     fun remove(s: Scene) = save(all().filter { it.name != s.name })
 
     /** Ejecuta la escena paso a paso; status() muestra lo que va haciendo */
-    fun run(a: MainActivity, s: Scene, status: (String) -> Unit) = Thread {
-        fun say(t: String) = Ops.main.post { status(t) }
+    fun run(a: android.content.Context, s: Scene, status: (String) -> Unit) = Thread { runSync(a, s) { m -> Ops.main.post { status(m) } } }.also { it.start() }
+
+    /** Igual que run, pero espera a que termine (para los horarios en segundo plano) */
+    fun runSync(a: android.content.Context, s: Scene, say: (String) -> Unit) {
         if (s.off) {
             say(L.t("Apagando todo...", "Turning everything off..."))
+            ensureAdb(a, 1)
             if (Adb.connected) try { Adb.sh("input keyevent 223") } catch (_: Exception) {}
             if (Soundbar.linked) Soundbar.power(false)
             Samsung.tv?.let { t -> if (Samsung.powerState(t.host) == "on") Samsung.key("KEY_POWER") }
-            Thread.sleep(800); say(L.t("Listo. Todo apagado.", "Done. Everything is off.")); return@Thread
+            Thread.sleep(3000); say(L.t("Listo. Todo apagado.", "Done. Everything is off.")); return
         }
         // 1) TV Samsung
         val t = Samsung.tv
@@ -220,17 +223,21 @@ object Scenes {
         // 3) app en el aparato Android
         if (s.appPkg.isNotEmpty()) {
             say(L.t("Abriendo ", "Opening ") + s.appName + "...")
-            if (!Adb.connected) {
-                val d = Adb.lastDevice ?: Adb.saved().firstOrNull()
-                if (d != null) for (i in 0 until 6) { try { if (d.tls) Adb.connectTls(a, d.host, d.port.takeIf { it > 0 }) else Adb.connect(a, d.host, d.port); break } catch (_: Exception) { Thread.sleep(2000) } }
-                if (Adb.connected) Ops.main.post { TvService.start(a) }
-            }
+            ensureAdb(a, 6)
             if (Adb.connected) { try { Adb.sh("input keyevent 224") } catch (_: Exception) {}; Thread.sleep(600); TvExtra.open(s.appPkg, s.appComp) }
             else say(L.t("No pude conectar con el aparato Android", "Couldn't connect to the Android device"))
         }
         Thread.sleep(1200)
         say(L.t("Listo: ", "Done: ") + s.name)
-    }.start()
+    }
+
+    /** Se conecta al aparato Android guardado si no está conectado */
+    fun ensureAdb(a: android.content.Context, tries: Int) {
+        if (Adb.connected) return
+        val d = Adb.lastDevice ?: Adb.saved().firstOrNull() ?: return
+        for (i in 0 until tries) { try { if (d.tls) Adb.connectTls(a, d.host, d.port.takeIf { it > 0 }) else Adb.connect(a, d.host, d.port); break } catch (_: Exception) { if (i < tries - 1) Thread.sleep(2000) } }
+        if (Adb.connected) Ops.main.post { try { TvService.start(a) } catch (_: Exception) {} }
+    }
 
     /** Fila de botones de escenas (para los controles) */
     fun row(a: MainActivity, root: () -> ViewGroup): View {

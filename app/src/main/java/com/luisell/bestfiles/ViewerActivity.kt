@@ -45,12 +45,15 @@ import kotlin.math.abs
 /** Visor: fotos, videos, música, PDF y texto dentro de la app */
 class ViewerActivity : Activity() {
     companion object {
-        fun open(a: Activity, f: File, edit: Boolean = false) {
-            a.startActivity(Intent(a, ViewerActivity::class.java).putExtra("path", f.absolutePath).putExtra("edit", edit))
+        fun open(a: Activity, f: File, edit: Boolean = false, name: String? = null) {
+            a.startActivity(Intent(a, ViewerActivity::class.java).putExtra("path", f.absolutePath).putExtra("edit", edit).putExtra("name", name))
             @Suppress("DEPRECATION") a.overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
         }
     }
 
+    // nombre que se muestra (en la papelera el archivo guardado no tiene su nombre real)
+    private val fname: String get() = intent.getStringExtra("name") ?: file.name
+    private val readOnly get() = intent.getStringExtra("name") != null
     private lateinit var root: FrameLayout
     private lateinit var top: View
     private lateinit var titleT: TextView
@@ -80,8 +83,8 @@ class ViewerActivity : Activity() {
         file = File(intent.getStringExtra("path") ?: "/")
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         setContentView(root)
-        val kind = kindOf(file.name, false)
-        if (kind == Kind.IMAGE || kind == Kind.AUDIO) {
+        val kind = kindOf(fname, false)
+        if ((kind == Kind.IMAGE || kind == Kind.AUDIO) && !readOnly) {
             siblings = (file.parentFile?.listFiles() ?: emptyArray())
                 .filter { it.isFile && kindOf(it.name, false) == kind && (Prefs.hidden || !it.name.startsWith(".")) }
                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
@@ -103,7 +106,7 @@ class ViewerActivity : Activity() {
         countT = label("", 12f, 0xCCFFFFFF.toInt(), lines = 1)
         col.addView(titleT, lp(MATCH, WRAP)); col.addView(countT, lp(MATCH, WRAP).m(t = 3.dp))
         bar.addView(col, lp(0, WRAP, 1f).m(l = 4.dp))
-        bar.addView(iconBtn("textsize", Color.WHITE) { DocView.textSize = if (DocView.textSize >= 22f) 14f else DocView.textSize + 2f; show(kindOf(file.name, false), 0); toast(L.t("Tamaño de letra: ", "Text size: ") + DocView.textSize.toInt()) }.apply { tag = "textsize" })
+        bar.addView(iconBtn("textsize", Color.WHITE) { DocView.textSize = if (DocView.textSize >= 22f) 14f else DocView.textSize + 2f; show(kindOf(fname, false), 0); toast(L.t("Tamaño de letra: ", "Text size: ") + DocView.textSize.toInt()) }.apply { tag = "textsize" })
         bar.addView(iconBtn("edit", Color.WHITE) { if (editing) save() else startEdit() }.apply { tag = "edit" })
         bar.addView(iconBtn("tv", Color.WHITE) { Cast.show(this, file) }.apply { tag = "tv" })
         bar.addView(iconBtn("share", Color.WHITE) { Open.share(this, listOf(file)) })
@@ -114,10 +117,10 @@ class ViewerActivity : Activity() {
     }
 
     private fun setTitle() {
-        titleT.text = file.name
-        (top as? android.view.ViewGroup)?.findViewWithTag<View>("textsize")?.visibility = if (DocView.canOpen(file.name)) View.VISIBLE else View.GONE
-        (top as? android.view.ViewGroup)?.findViewWithTag<View>("edit")?.visibility = if (kindOf(file.name, false) == Kind.TEXT || file.length() == 0L) View.VISIBLE else View.GONE
-        (top as? android.view.ViewGroup)?.findViewWithTag<View>("tv")?.visibility = kindOf(file.name, false).let { if (it == Kind.IMAGE || it == Kind.VIDEO || it == Kind.AUDIO) View.VISIBLE else View.GONE }
+        titleT.text = fname
+        (top as? android.view.ViewGroup)?.findViewWithTag<View>("textsize")?.visibility = if (DocView.canOpen(fname)) View.VISIBLE else View.GONE
+        (top as? android.view.ViewGroup)?.findViewWithTag<View>("edit")?.visibility = if (!readOnly && (kindOf(fname, false) == Kind.TEXT || file.length() == 0L)) View.VISIBLE else View.GONE
+        (top as? android.view.ViewGroup)?.findViewWithTag<View>("tv")?.visibility = kindOf(fname, false).let { if (it == Kind.IMAGE || it == Kind.VIDEO || it == Kind.AUDIO) View.VISIBLE else View.GONE }
         countT.text = (if (siblings.size > 1) "${index + 1} / ${siblings.size}  ·  " else "") + fmtSize(file.length())
     }
 
@@ -149,7 +152,7 @@ class ViewerActivity : Activity() {
         val n = index + d
         if (n < 0 || n >= siblings.size) return
         index = n; file = siblings[n]
-        show(kindOf(file.name, false), d)
+        show(kindOf(fname, false), d)
     }
 
     private fun toggleUi() {
@@ -224,7 +227,7 @@ class ViewerActivity : Activity() {
         disc.addView(View(this).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF0B0B12.toInt()); setStroke(3.dp, 0x55FFFFFF) } }, FrameLayout.LayoutParams(34.dp, 34.dp, Gravity.CENTER))
         col.addView(disc, lp(250.dp, 250.dp))
         Thumbs.load(art, file, Kind.AUDIO, 600) { note.visibility = View.INVISIBLE }
-        col.addView(label(file.name.substringBeforeLast('.'), 19f, Color.WHITE, true, 2).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP).m(t = 34.dp))
+        col.addView(label(fname.substringBeforeLast('.'), 19f, Color.WHITE, true, 2).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP).m(t = 34.dp))
         val seek = SeekBar(this).apply {
             progressTintList = ColorStateList.valueOf(0xFFB794FF.toInt()); thumbTintList = ColorStateList.valueOf(Color.WHITE)
             progressBackgroundTintList = ColorStateList.valueOf(0x55FFFFFF)
@@ -433,11 +436,11 @@ class ViewerActivity : Activity() {
             col.addView(label(k, 12.5f, Pal.sub), lp(MATCH, WRAP).m(t = 10.dp))
             col.addView(label(v, 15f, Pal.text).apply { setTextIsSelectable(true) }, lp(MATCH, WRAP).m(t = 3.dp))
         }
-        row(L.t("Nombre", "Name"), file.name)
+        row(L.t("Nombre", "Name"), fname)
         row(L.t("Ubicación", "Location"), file.parent ?: "")
         row(L.t("Tamaño", "Size"), fmtSize(file.length()))
         row(L.t("Modificado", "Modified"), fmtDate(file.lastModified()))
-        if (kindOf(file.name, false) == Kind.IMAGE) {
+        if (kindOf(fname, false) == Kind.IMAGE) {
             val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             android.graphics.BitmapFactory.decodeFile(file.absolutePath, o)
             if (o.outWidth > 0) row(L.t("Resolución", "Resolution"), "${o.outWidth} × ${o.outHeight}")

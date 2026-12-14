@@ -210,6 +210,7 @@ class SamsungScreen(a: MainActivity) : Screen(a), VolumeKeys {
         tc.addView(a.label(Samsung.tv?.name ?: "Samsung TV", 20f, Pal.text, true, 1), lp(MATCH, WRAP))
         tc.addView(status, lp(MATCH, WRAP).m(t = 2.dp))
         bar.addView(tc, lp(0, WRAP, 1f).m(l = 4.dp))
+        bar.addView(a.iconBtn("clock") { a.push(TimersScreen(a)) })
         bar.addView(a.iconBtn("mic", Pal.accent) { Voice.listen(a) { view } })
         bar.addView(a.iconBtn("more") { v -> PopMenu.show(v, listOf(
             PopMenu.Item("refresh", L.t("Volver a conectar", "Reconnect")) { Samsung.disconnect(); Samsung.connect() },

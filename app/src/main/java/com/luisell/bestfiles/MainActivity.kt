@@ -69,15 +69,20 @@ class MainActivity : Activity() {
         val uri = r.pdf?.uri ?: return
         val pages = r.pages?.size ?: 0
         val def = L.t("Escaneo ", "Scan ") + java.text.SimpleDateFormat("yyyy-MM-dd HH.mm", java.util.Locale.US).format(java.util.Date())
-        askName(L.t("Guardar escaneo", "Save scan"), def, L.t("Guardar", "Save"), false) { n ->
-            val dir = File(Storage.root, "Documents/Escaneos").apply { mkdirs() }
+        fun ask(toVault: Boolean) = askName(L.t("Guardar escaneo", "Save scan"), def, L.t("Guardar", "Save"), false) { n ->
+            val dir = if (toVault) Vault.dir else File(Storage.root, "Documents/Escaneos").apply { mkdirs() }
             val f = Ops.unique(dir, if (n.lowercase().endsWith(".pdf")) n else "$n.pdf")
             try { contentResolver.openInputStream(uri)?.use { i -> f.outputStream().use { o -> i.copyTo(o) } } } catch (e: Exception) { toast(e.message ?: "Error"); return@askName }
             Ops.scan(this, listOf(f))
             (stack.lastOrNull()?.view as? android.view.ViewGroup)?.let { root ->
-                Snack.show(root, L.t("PDF guardado ($pages pág.) en Documents/Escaneos", "PDF saved ($pages pages) in Documents/Escaneos"), L.t("Abrir", "Open")) { ViewerActivity.open(this, f) }
+                Snack.show(root, if (toVault) L.t("PDF guardado ($pages pág.) en la bóveda", "PDF saved ($pages pages) in the vault") else L.t("PDF guardado ($pages pág.) en Documents/Escaneos", "PDF saved ($pages pages) in Documents/Escaneos"), L.t("Abrir", "Open")) { ViewerActivity.open(this, f) }
             }
         }
+        // ¿dónde guardarlo?
+        Dlg(this).title(L.t("¿Dónde lo guardo?", "Where should I save it?"))
+            .option("doc", L.t("En Documentos (normal)", "In Documents (normal)")) { ask(false) }
+            .option("finger", L.t("En la bóveda (con PIN o huella)", "In the vault (with PIN or fingerprint)")) { Vault.unlock(this) { ask(true) } }
+            .show()
     }
 
     @Deprecated("Deprecated in Java")
@@ -123,7 +128,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Prefs.init(this); L.update(); Pal.update(this)
+        Prefs.init(this); Vault.init(this); L.update(); Pal.update(this)
         paintBars()
         host = FrameLayout(this).apply { setBackgroundColor(Pal.bg) }
         setContentView(host)
@@ -143,6 +148,7 @@ class MainActivity : Activity() {
         if (intent?.getBooleanExtra("tvremote", false) == true && hasAccess() && stack.lastOrNull() !is RemoteCtlScreen) {
             if (Adb.connected) push(RemoteCtlScreen(this)) else push(TvScreen(this))
         }
+        if (intent?.getBooleanExtra("timers", false) == true && hasAccess() && stack.lastOrNull() !is TimersScreen) push(TimersScreen(this))
     }
 
     override fun onUserLeaveHint() { super.onUserLeaveHint(); Vault.unlocked = false; AppLock.need = true }
@@ -333,6 +339,7 @@ class HomeScreen(a: MainActivity) : Screen(a) {
             tile("clouddl", 0xFF3D7BFF.toInt(), L.t("Descargar", "Download"), a.label(L.t("Desde un enlace", "From a link"), 11.5f, Pal.sub, lines = 2)) { downloadLink() },
             tile("trash", Pal.danger, L.t("Papelera", "Trash"), trashSub) { a.push(FilesScreen(a, Mode.TrashBin)) },
             tile("broom", 0xFF22B07D.toInt(), L.t("Limpiador", "Cleaner"), a.label(L.t("Libera espacio con un toque", "Free space in one tap"), 11.5f, Pal.sub, lines = 2)) { a.push(CleanerScreen(a)) },
+            tile("video", 0xFFE5484D.toInt(), L.t("Videos grandes", "Big videos"), a.label(L.t("Reducirlos sin que se vean mal", "Shrink them, still look good"), 11.5f, Pal.sub, lines = 2)) { a.push(BigVideosScreen(a)) },
             tile("scan", 0xFFEF4444.toInt(), L.t("Escanear", "Scan"), a.label(L.t("Papel a PDF con la cámara", "Paper to PDF with the camera"), 11.5f, Pal.sub, lines = 2)) { a.scanDoc() },
             tile("tag", 0xFFF5B400.toInt(), L.t("Etiquetas", "Tags"), a.label(L.t("Con color y nota", "With color and note"), 11.5f, Pal.sub, lines = 2)) {
                 val l = Tags.items()
@@ -682,6 +689,29 @@ class SettingsScreen(a: MainActivity) : Screen(a) {
             })
             vc.addView(fr, lp(MATCH, WRAP))
         }
+        // protección fuerte
+        val sr = a.hbox().apply { setPadding(14.dp, 10.dp, 8.dp, 10.dp) }
+        val st = a.vbox()
+        st.addView(a.label(L.t("Protección fuerte", "Strong protection"), 15.5f, Pal.text), lp(MATCH, WRAP))
+        st.addView(a.label(L.t("Ninguna otra app ni la computadora por cable pueden ver la bóveda. Ojo: si desinstalas Best Files, se borra (actualizar no la borra).",
+            "No other app or computer over USB can see the vault. Note: uninstalling Best Files deletes it (updating doesn't)."), 12.5f, Pal.sub), lp(MATCH, WRAP).m(t = 3.dp))
+        sr.addView(st, lp(0, WRAP, 1f))
+        sr.addView(Switch(a).apply {
+            isChecked = Vault.strong
+            thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.accent, if (Pal.dark) 0xFFB0B6C2.toInt() else Color.WHITE))
+            trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.accentSoft or 0x66000000, Pal.line))
+            setOnCheckedChangeListener { sw, c ->
+                if (c == Vault.strong) return@setOnCheckedChangeListener
+                val go = { Vault.setStrong(a, c) { sw.isChecked = Vault.strong; Snack.show(view, if (Vault.strong) L.t("Bóveda con protección fuerte", "Vault with strong protection") else L.t("Bóveda normal", "Normal vault")) } }
+                if (c) Dlg(a).title(L.t("¿Activar protección fuerte?", "Turn on strong protection?"))
+                    .message(L.t("Tus archivos de la bóveda se mueven al espacio privado de Best Files. Otras apps y la computadora no los podrán ver.\n\nImportante: si algún día desinstalas Best Files, saca antes tus archivos de la bóveda.",
+                        "Your vault files move into Best Files' private space. Other apps and computers won't see them.\n\nImportant: if you ever uninstall Best Files, move your files out of the vault first."))
+                    .btn(L.t("Cancelar", "Cancel"), Pal.sub) { sw.isChecked = false }
+                    .btn(L.t("Activar", "Turn on")) { go() }.show()
+                else go()
+            }
+        })
+        vc.addView(sr, lp(MATCH, WRAP))
         col.addView(vc, lp(MATCH, WRAP))
 
         col.addView(head("trash", L.t("Papelera", "Trash")))

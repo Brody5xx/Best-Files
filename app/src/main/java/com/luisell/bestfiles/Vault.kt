@@ -14,8 +14,36 @@ import javax.crypto.spec.PBEKeySpec
 /** Bóveda: carpeta secreta con PIN (y huella), oculta de la galería y de las búsquedas */
 object Vault {
     const val NAME = ".BestFilesVault"
-    val dir: File get() = File(Storage.root, NAME).apply { if (!exists()) { mkdirs(); File(this, ".nomedia").createNewFile() } }
-    val path: String get() = File(Storage.root, NAME).absolutePath
+    private var privateRoot: File? = null
+    fun init(c: Context) { privateRoot = File(c.filesDir, "vault") }
+
+    /** Protección fuerte: la bóveda vive dentro del espacio privado de Best Files (ninguna otra app ni la PC por cable la ve) */
+    val strong: Boolean get() = privateRoot != null && Prefs.sp.getBoolean("vaultStrong", false)
+    private val shared: File get() = File(Storage.root, NAME)
+    private val current: File get() = if (strong) privateRoot!! else shared
+    val dir: File get() = current.apply { if (!exists()) { mkdirs(); File(this, ".nomedia").createNewFile() } }
+    val path: String get() = current.absolutePath
+
+    /** Cambia entre bóveda normal y protección fuerte, moviendo todo lo que hay */
+    fun setStrong(a: MainActivity, on: Boolean, done: () -> Unit) = unlock(a) {
+        val from = dir
+        val to = (if (on) privateRoot else shared)?.apply { mkdirs(); File(this, ".nomedia").createNewFile() } ?: return@unlock
+        val items = (from.listFiles() ?: emptyArray()).filter { it.name != ".nomedia" }
+        Ops.run(a, L.t("Moviendo la bóveda", "Moving the vault"), { job -> Ops.move(items, to, job) }) { err ->
+            if (err == null) Prefs.sp.edit().putBoolean("vaultStrong", on).apply()
+            else a.toast(L.t("No se pudo mover todo: ", "Couldn't move everything: ") + (err.message ?: ""))
+            done()
+        }
+    }
+
+    /** La primera vez crea carpetas listas para documentos */
+    private fun starterFolders() {
+        if (Prefs.sp.getBoolean("vaultFolders", false)) return
+        Prefs.sp.edit().putBoolean("vaultFolders", true).apply()
+        if ((dir.listFiles() ?: emptyArray()).any { it.isDirectory }) return
+        for (n in listOf(L.t("Documentos de identidad", "ID documents"), L.t("Recibos y facturas", "Receipts and bills"), L.t("Contratos", "Contracts"), L.t("Fotos privadas", "Private photos")))
+            File(dir, n).mkdirs()
+    }
     @Volatile var unlocked = false
 
     fun hasPin() = Prefs.sp.getString("vaultPin", null) != null
@@ -93,7 +121,7 @@ object Vault {
         if (fingerOk) p.postDelayed({ finger(a) { d.dismiss(); unlocked = true; then() } }, 350)
     }
 
-    fun open(a: MainActivity) = unlock(a) { a.push(FilesScreen(a, Mode.Folder(dir, L.t("Bóveda", "Vault")))) }
+    fun open(a: MainActivity) = unlock(a) { starterFolders(); a.push(FilesScreen(a, Mode.Folder(dir, L.t("Bóveda", "Vault")))) }
 
     fun changePin(a: MainActivity) = unlock(a) {
         Prefs.sp.edit().remove("vaultPin").apply(); unlocked = false

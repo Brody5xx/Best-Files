@@ -31,14 +31,14 @@ import java.io.FileOutputStream
 object MediaTools {
 
     /** Reducir fotos (máx. 2048 px, JPEG 82%) y videos (720p) */
-    fun compress(a: MainActivity, files: List<File>, root: android.view.ViewGroup, done: () -> Unit) {
+    fun compress(a: MainActivity, files: List<File>, root: android.view.ViewGroup, replaceDefault: Boolean = false, note: String? = null, done: () -> Unit) {
         val imgs = files.filter { kindOf(it.name, false) == Kind.IMAGE }
         val vids = files.filter { kindOf(it.name, false) == Kind.VIDEO }
         if (imgs.isEmpty() && vids.isEmpty()) { a.toast(L.t("Elige fotos o videos", "Pick photos or videos")); return }
-        val replace = a.checkRow(L.t("Reemplazar los originales (van a la papelera)", "Replace originals (they go to the trash)"), false)
+        val replace = a.checkRow(L.t("Reemplazar los originales (van a la papelera)", "Replace originals (they go to the trash)"), replaceDefault)
         Dlg(a).title(L.t("Reducir tamaño", "Reduce size"))
             .message(L.t("Las fotos quedan de máximo 2048 px y los videos en 720p. Se ven bien en el teléfono y pesan mucho menos.",
-                "Photos become max 2048 px and videos 720p. They look good on the phone and weigh much less."))
+                "Photos become max 2048 px and videos 720p. They look good on the phone and weigh much less.") + (note?.let { "\n\n$it" } ?: ""))
             .add(replace, lp(MATCH, WRAP).m(t = 6.dp))
             .btn(L.t("Cancelar", "Cancel"), Pal.sub)
             .btn(L.t("Reducir", "Reduce")) {
