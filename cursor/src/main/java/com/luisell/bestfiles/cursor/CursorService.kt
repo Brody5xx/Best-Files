@@ -25,6 +25,7 @@ import java.net.Socket
  * Best Files (en el teléfono) le manda órdenes por la conexión de depuración:
  *   M dx dy  = mover      C = clic      L = clic largo
  *   S dx dy  = desplazar  H = esconder  P = mostrar
+ *   Q = ¿dónde está? (responde "x y ancho alto")   K = animación de clic
  */
 class CursorService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
@@ -74,7 +75,17 @@ class CursorService : AccessibilityService() {
             s.tcpNoDelay = true
             s.getOutputStream().apply { write("ok\n".toByteArray()); flush() }
             val r = s.getInputStream().bufferedReader()
-            while (alive) { val line = r.readLine() ?: break; main.post { cmd(line.trim()) } }
+            val out = s.getOutputStream()
+            while (alive) {
+                val line = r.readLine()?.trim() ?: break
+                if (line == "Q") {
+                    // dice dónde está la flechita (después de terminar los movimientos que llegaron antes)
+                    val l = java.util.concurrent.CountDownLatch(1)
+                    main.post { measure(); show(); l.countDown() }
+                    l.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                    out.write("${x.toInt()} ${y.toInt()} $w $h\n".toByteArray()); out.flush()
+                } else main.post { cmd(line) }
+            }
         }
     } catch (_: Exception) {}
 
@@ -87,6 +98,7 @@ class CursorService : AccessibilityService() {
             "L" -> { show(); pulse(); tap(800) }
             "S" -> { show(); swipe((p.getOrNull(1)?.toFloatOrNull() ?: 0f) * unit, (p.getOrNull(2)?.toFloatOrNull() ?: 0f) * unit) }
             "P" -> { show() }
+            "K" -> { show(); pulse() }
             "H" -> { main.removeCallbacks(hide); hide.run() }
         }
     }

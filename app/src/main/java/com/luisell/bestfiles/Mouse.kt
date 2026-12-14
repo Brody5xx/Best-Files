@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 object Mouse {
     private const val PKG = "com.luisell.bestfiles.cursor"
     private const val SVC = "$PKG/$PKG.CursorService"
-    private const val VERSION = 1
+    private const val VERSION = 2
 
     private val ex = Executors.newSingleThreadExecutor()
     @Volatile private var stream: dadb.AdbStream? = null
@@ -69,7 +69,7 @@ object Mouse {
         close()
         return try {
             val s = Adb.require().open("tcp:7790")
-            val f = Executors.newSingleThreadExecutor().submit<String?> { s.source.readUtf8Line() }
+            val f = reader.submit<String?> { s.source.readUtf8Line() }
             val r = try { f.get(2, TimeUnit.SECONDS) } catch (_: Exception) { null }
             if (r?.trim() == "ok") { stream = s; true } else { try { s.close() } catch (_: Exception) {}; false }
         } catch (_: Exception) { false }
@@ -86,18 +86,65 @@ object Mouse {
         }
     }
 
-    private fun flush() {
-        val (a, b, c, d) = synchronized(this) { val r = listOf(mx, my, sx, sy); mx = 0f; my = 0f; sx = 0f; sy = 0f; pending = false; r }
-        if (a != 0f || b != 0f) write("M %.1f %.1f".format(java.util.Locale.US, a, b))
-        if (c != 0f || d != 0f) write("S %.1f %.1f".format(java.util.Locale.US, c, d))
-    }
+    private fun flush() { pending = false; flushMoves() }
 
     private fun queue() { if (!pending) { pending = true; ex.execute { Thread.sleep(14); flush() } } }
 
+    /** Pregunta al ayudante dónde está la flechita: x, y, ancho y alto de la pantalla de la TV */
+    private fun where(): IntArray? {
+        flushMoves()
+        for (attempt in 0..1) {
+            val s = stream ?: (if (tryOpen()) stream else null) ?: return null
+            try {
+                s.sink.writeUtf8("Q\n"); s.sink.flush()
+                val f = reader.submit<String?> { s.source.readUtf8Line() }
+                val r = f.get(2, TimeUnit.SECONDS) ?: throw IOException()
+                val p = r.trim().split(' ').mapNotNull { it.toIntOrNull() }
+                if (p.size >= 4) return p.toIntArray()
+            } catch (_: Exception) { close() }
+        }
+        return null
+    }
+    private val reader = Executors.newSingleThreadExecutor()
+
+    private fun flushMoves() {
+        val (a, b) = synchronized(this) { val r = mx to my; mx = 0f; my = 0f; r }
+        if (a != 0f || b != 0f) write("M %.1f %.1f".format(java.util.Locale.US, a, b))
+    }
+
+    /** El toque de verdad lo hace la conexión de la TV (funciona en todas las apps que aceptan toques) */
+    private fun touch(cmd: (IntArray) -> String) = ex.execute {
+        val p = where() ?: return@execute
+        write("K")
+        Adb.ex.execute { try { Adb.sh(cmd(p)) } catch (_: Exception) {} }
+    }
+
     fun move(dx: Float, dy: Float) { synchronized(this) { mx += dx; my += dy }; queue() }
-    fun scroll(dx: Float, dy: Float) { synchronized(this) { sx += dx; sy += dy }; queue() }
-    fun click() = send("C")
-    fun longClick() = send("L")
+    fun click() = touch { p -> "input tap ${p[0]} ${p[1]}" }
+    fun longClick() = touch { p -> "input swipe ${p[0]} ${p[1]} ${p[0]} ${p[1]} 800" }
+
+    // desplazar: se juntan los movimientos mientras la TV termina el anterior
+    @Volatile private var scrolling = false
+    fun scroll(dx: Float, dy: Float) {
+        synchronized(this) { sx += dx; sy += dy }
+        if (scrolling) return
+        scrolling = true
+        ex.execute {
+            try {
+                while (true) {
+                    val (a, b) = synchronized(this) { val r = sx to sy; sx = 0f; sy = 0f; r }
+                    if (Math.abs(a) < 3f && Math.abs(b) < 3f) break
+                    val p = where() ?: break
+                    val u = p[2] / 1000f
+                    val x0 = p[0].coerceIn(20, p[2] - 20); val y0 = p[1].coerceIn(20, p[3] - 20)
+                    val x1 = (x0 + a * u).toInt().coerceIn(1, p[2] - 1); val y1 = (y0 + b * u).toInt().coerceIn(1, p[3] - 1)
+                    val l = java.util.concurrent.CountDownLatch(1)
+                    Adb.ex.execute { try { Adb.sh("input swipe $x0 $y0 $x1 $y1 220") } catch (_: Exception) {}; l.countDown() }
+                    l.await(5, TimeUnit.SECONDS)
+                }
+            } finally { scrolling = false }
+        }
+    }
     fun show() = send("P")
     fun hide() = send("H")
 

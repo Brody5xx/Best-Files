@@ -47,6 +47,14 @@ class PruebaCursorTest {
         val gs = shadowOf(svc).gesturesDispatched.map { it.description().getStroke(0) }
         println("gestos: " + gs.joinToString { "${it.duration} ms" })
         assertEquals(3, gs.size); assertTrue(gs[0].duration == 60L && gs[1].duration == 160L && gs[2].duration == 800L)
+        // preguntar dónde está: el hilo del socket espera al hilo principal, así que lo hacemos en otro hilo
+        s.getOutputStream().apply { write("M 100 100\nQ\n".toByteArray()); flush() }
+        var resp: String? = null
+        val t = Thread { resp = r.readLine() }.apply { start() }
+        repeat(20) { idle() }
+        t.join(3000)
+        println("posición respondida: $resp  (lp ${lp.x},${lp.y})")
+        assertTrue(resp == "${lp.x} ${lp.y} 1920 1080")
         val v = vF.get(svc) as View
         assertTrue(v.alpha > 0.5f || true)
         v.measure(View.MeasureSpec.makeMeasureSpec(120, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(120, View.MeasureSpec.EXACTLY)); v.layout(0, 0, 120, 120)
