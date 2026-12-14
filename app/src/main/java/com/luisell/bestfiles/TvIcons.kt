@@ -103,55 +103,102 @@ object TvIcons {
         d.setBounds(0, 0, s, s); d.draw(Canvas(b)); return b
     }
 
+    private const val VERSION = 2
+
     /** Devuelve nombre e ícono (los guarda para no repetir) */
     fun get(c: Context, pkg: String): Info? {
-        val pathLine = Adb.sh("pm path ${Adb.q(pkg)}").lines().firstOrNull { it.startsWith("package:") } ?: return null
-        val path = pathLine.removePrefix("package:").trim()
-        val size = Adb.sh("stat -c %s ${Adb.q(path)}").trim().toLongOrNull() ?: return null
-        return fromApk(c, pkg, path, size)
+        val paths = Adb.sh("pm path ${Adb.q(pkg)}").lines().filter { it.startsWith("package:") }.map { it.removePrefix("package:").trim() }
+        if (paths.isEmpty()) return null
+        val sizes = Adb.sh("stat -c %s " + paths.joinToString(" ") { Adb.q(it) }).lines().mapNotNull { it.trim().toLongOrNull() }
+        if (sizes.size != paths.size) return null
+        return fromApks(c, pkg, paths.zip(sizes)) { remote, local -> Adb.require().pull(local, remote) }
     }
 
-    internal fun fromApk(c: Context, pkg: String, path: String, size: Long): Info? {
-        val key = "${pkg}_$size"
+    internal fun fromApk(c: Context, pkg: String, path: String, size: Long) = fromApks(c, pkg, listOf(path to size), null)
+
+    private class Apk(val path: String, val size: Long) {
+        var entries: Map<String, Entry> = emptyMap()
+        val parts = LinkedHashMap<String, ByteArray>()
+    }
+
+    /** base.apk + partes (las apps de Google Play vienen en varias partes y el ícono suele estar en la parte de pantalla) */
+    internal fun fromApks(c: Context, pkg: String, list: List<Pair<String, Long>>, pull: ((String, File) -> Unit)?): Info? {
+        val key = "${pkg}_${list.first().second}"
         val png = File(dir(c), "$key.png"); val meta = File(dir(c), "$key.json")
         if (meta.exists()) {
-            val label = try { JSONObject(meta.readText()).optString("label") } catch (_: Exception) { "" }
-            return Info(label, if (png.exists()) android.graphics.BitmapFactory.decodeFile(png.absolutePath) else null)
+            val m = try { JSONObject(meta.readText()) } catch (_: Exception) { JSONObject() }
+            val has = png.exists()
+            if (has || m.optInt("v") >= VERSION) return Info(m.optString("label"), if (has) android.graphics.BitmapFactory.decodeFile(png.absolutePath) else null)
         }
-        val entries = centralDir(path, size)
-        val parts = LinkedHashMap<String, ByteArray>()
-        entries["AndroidManifest.xml"]?.let { parts[it.name] = fetch(path, it) } ?: return null
-        entries["resources.arsc"]?.let { parts[it.name] = fetch(path, it) }
+        val apks = list.map { (p, sz) -> Apk(p, sz) }
+        val base = apks.first()
+        base.entries = centralDir(base.path, base.size)
+        base.entries["AndroidManifest.xml"]?.let { base.parts[it.name] = fetch(base.path, it) } ?: return null
+        base.entries["resources.arsc"]?.let { base.parts[it.name] = fetch(base.path, it) }
+        // partes de configuración (densidad de pantalla, idioma...): su manifiesto y sus recursos
+        for (sp in apks.drop(1)) {
+            try {
+                sp.entries = centralDir(sp.path, sp.size)
+                val name = sp.path.substringAfterLast('/')
+                val useful = name.contains("dpi") || name.contains("config") || sp.size < 3_000_000
+                if (!useful) continue
+                sp.entries["AndroidManifest.xml"]?.let { sp.parts[it.name] = fetch(sp.path, it) }
+                sp.entries["resources.arsc"]?.let { sp.parts[it.name] = fetch(sp.path, it) }
+            } catch (_: Exception) {}
+        }
+        val splits = apks.drop(1).filter { it.parts.containsKey("resources.arsc") }
         var label = ""; var icon: Bitmap? = null
+        val pm = c.packageManager
+        val fileRe = Regex("([\\w./+-]+\\.(?:png|webp|xml|jpg|jpeg))")
         try {
-            for (attempt in 0 until 10) {
+            for (attempt in 0 until 14) {
                 val mini = File(c.cacheDir, "mini_${pkg}_$attempt.apk")
-                writeMini(mini, parts)
-                val pm = c.packageManager
-                val pi = pm.getPackageArchiveInfo(mini.absolutePath, 0) ?: break
+                writeMini(mini, base.parts)
+                val splitFiles = splits.mapIndexed { i, sp -> File(c.cacheDir, "mini_${pkg}_${attempt}_s$i.apk").also { writeMini(it, sp.parts) } }
+                @Suppress("DEPRECATION")
+                val pi = pm.getPackageArchiveInfo(mini.absolutePath, android.content.pm.PackageManager.GET_ACTIVITIES) ?: break
                 val ai = pi.applicationInfo ?: break
                 ai.sourceDir = mini.absolutePath; ai.publicSourceDir = mini.absolutePath
+                if (splitFiles.isNotEmpty()) { ai.splitSourceDirs = splitFiles.map { it.absolutePath }.toTypedArray(); ai.splitPublicSourceDirs = ai.splitSourceDirs }
                 if (label.isEmpty()) label = try { ai.loadLabel(pm).toString() } catch (_: Exception) { "" }
-                val res = pm.getResourcesForApplication(ai)
-                val id = if (ai.icon != 0) ai.icon else ai.banner
-                if (id == 0) break
+                val res = try { pm.getResourcesForApplication(ai) } catch (_: Exception) { break }
+                val id = listOf(ai.icon, ai.banner).firstOrNull { it != 0 }
+                    ?: pi.activities?.firstNotNullOfOrNull { a -> listOf(a.icon, a.banner).firstOrNull { it != 0 } } ?: break
                 try {
                     @Suppress("DEPRECATION") val d = res.getDrawable(id)
                     icon = toBitmap(d)
                     break
                 } catch (e: Exception) {
-                    // el mensaje dice qué archivo falta: lo traemos y probamos otra vez
+                    // el mensaje dice qué archivo falta: lo buscamos en todas las partes y probamos otra vez
                     val msg = generateSequence(e as Throwable) { it.cause }.mapNotNull { it.message }.joinToString(" ")
-                    val missing = Regex("(res/[^\\s]+)").find(msg)?.groupValues?.get(1)?.trimEnd(',', '.', ')')
-                        ?: (try { val tv = android.util.TypedValue(); res.getValue(id, tv, true); tv.string?.toString() } catch (_: Resources.NotFoundException) { null })
-                    val ent = missing?.let { entries[it] }
-                    if (ent == null || parts.containsKey(ent.name)) break
-                    parts[ent.name] = fetch(path, ent)
+                    val cands = fileRe.findAll(msg).map { it.groupValues[1] }.toMutableList()
+                    try { val tv = android.util.TypedValue(); res.getValue(id, tv, true); tv.string?.toString()?.let { cands.add(it) } } catch (_: Exception) {}
+                    var added = false
+                    for (cand in cands) {
+                        val owner = apks.firstOrNull { a -> a.entries.containsKey(cand) && !a.parts.containsKey(cand) && (a === base || a in splits) } ?: continue
+                        owner.parts[cand] = fetch(owner.path, owner.entries[cand]!!); added = true; break
+                    }
+                    if (!added) break
                 }
             }
+            // último recurso: si la app es chica, bajarla completa (solo para sacar el ícono)
+            if (icon == null && pull != null && list.sumOf { it.second } < 45_000_000L) {
+                val tmp = File(c.cacheDir, "fullicon").apply { deleteRecursively(); mkdirs() }
+                try {
+                    val files = list.mapIndexed { i, (p, _) -> File(tmp, if (i == 0) "base.apk" else "s$i.apk").also { pull(p, it) } }
+                    @Suppress("DEPRECATION")
+                    val pi = pm.getPackageArchiveInfo(files[0].absolutePath, android.content.pm.PackageManager.GET_ACTIVITIES)
+                    pi?.applicationInfo?.let { ai ->
+                        ai.sourceDir = files[0].absolutePath; ai.publicSourceDir = ai.sourceDir
+                        if (files.size > 1) { ai.splitSourceDirs = files.drop(1).map { it.absolutePath }.toTypedArray(); ai.splitPublicSourceDirs = ai.splitSourceDirs }
+                        if (label.isEmpty()) label = ai.loadLabel(pm).toString()
+                        val id = listOf(ai.icon, ai.banner).firstOrNull { it != 0 } ?: pi.activities?.firstNotNullOfOrNull { a -> listOf(a.icon, a.banner).firstOrNull { it != 0 } }
+                        if (id != null) @Suppress("DEPRECATION") { icon = toBitmap(pm.getResourcesForApplication(ai).getDrawable(id)) }
+                    }
+                } catch (_: Exception) {} finally { tmp.deleteRecursively() }
+            }
         } finally { c.cacheDir.listFiles()?.filter { it.name.startsWith("mini_$pkg") }?.forEach { it.delete() } }
-        // guardar
-        meta.writeText(JSONObject().put("label", label).toString())
+        meta.writeText(JSONObject().put("label", label).put("v", VERSION).toString())
         icon?.let { b -> FileOutputStream(png).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
         return Info(label, icon)
     }

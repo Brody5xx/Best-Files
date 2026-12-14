@@ -661,6 +661,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         })
         if (sel.size == 1 && sel[0].isDir && tabs != null) items.add(PopMenu.Item("tabs", L.t("Abrir en pestaña nueva", "Open in new tab")) { exitSelection(); tabs?.add(sel[0].file) })
         items.add(PopMenu.Item("phone", L.t("Enviar a otro teléfono", "Send to another phone")) { exitSelection(); a.push(ShareScreen(a, sel.map { it.file })) })
+        if (!isTrash) items.add(PopMenu.Item("tag", L.t("Etiqueta y nota", "Tag and note")) { val fs = sel.map { it.file }; exitSelection(); Tags.edit(a, fs) { adapter.notifyDataSetChanged() } })
         items.add(PopMenu.Item("info", L.t("Detalles", "Details")) { details(sel) })
         PopMenu.show(anchor, items)
     }
@@ -748,6 +749,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             if (nf.exists() && !nf.absolutePath.equals(it.file.absolutePath, true)) { ctx.toast(L.t("Ya existe algo con ese nombre", "Something with that name already exists")); return@askName }
             val old = Ops.filePaths(listOf(it.file))
             if (it.file.renameTo(nf)) {
+                Tags.move(it.file.absolutePath, nf.absolutePath)
                 Ops.scan(ctx, old); Ops.scan(ctx, listOf(nf))
                 exitSelection(); refresh()
             } else ctx.toast(L.t("No se pudo renombrar", "Couldn't rename"))

@@ -295,6 +295,11 @@ class HomeScreen(a: MainActivity) : Screen(a) {
             tile("trash", Pal.danger, L.t("Papelera", "Trash"), trashSub) { a.push(FilesScreen(a, Mode.TrashBin)) },
             tile("broom", 0xFF22B07D.toInt(), L.t("Limpiador", "Cleaner"), a.label(L.t("Libera espacio con un toque", "Free space in one tap"), 11.5f, Pal.sub, lines = 2)) { a.push(CleanerScreen(a)) },
             tile("scan", 0xFFEF4444.toInt(), L.t("Escanear", "Scan"), a.label(L.t("Papel a PDF con la cámara", "Paper to PDF with the camera"), 11.5f, Pal.sub, lines = 2)) { a.scanDoc() },
+            tile("tag", 0xFFF5B400.toInt(), L.t("Etiquetas", "Tags"), a.label(L.t("Con color y nota", "With color and note"), 11.5f, Pal.sub, lines = 2)) {
+                val l = Tags.items()
+                if (l.isEmpty()) Dlg(a).title(L.t("Etiquetas", "Tags")).message(L.t("Todavía no tienes nada etiquetado. Mantén presionada una carpeta o archivo y toca Más > Etiqueta y nota.", "Nothing tagged yet. Long-press a folder or file and tap More > Tag and note.")).btn(L.t("Entendido", "Got it")).show()
+                else a.push(FilesScreen(a, Mode.Items(L.t("Etiquetas", "Tags"), l)))
+            },
             tile("chart", 0xFF0EA5E9.toInt(), L.t("Espacio", "Space"), a.label(L.t("Qué ocupa más", "What uses most"), 11.5f, Pal.sub, lines = 2)) { a.push(AnalyzerScreen(a, Storage.root)) },
             tile("finger", 0xFF8B5CF6.toInt(), L.t("Bóveda", "Vault"), a.label(L.t("Carpeta secreta", "Secret folder"), 11.5f, Pal.sub, lines = 2)) { Vault.open(a) },
             tile("dual", 0xFF14B8A6.toInt(), L.t("Doble panel", "Dual pane"), a.label(L.t("Dos carpetas a la vez", "Two folders at once"), 11.5f, Pal.sub, lines = 2)) { a.push(DualScreen(a, Storage.root, File(Storage.root, "Download").let { if (it.isDirectory) it else Storage.root })) },

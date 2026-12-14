@@ -37,6 +37,7 @@ class TvService : Service() {
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         when (i?.action) {
             "stop" -> { finish(L.t("Desconectado", "Disconnected"), false); return START_NOT_STICKY }
+            "key" -> { val k = i.getIntExtra("k", 0); if (k != 0 && Adb.connected) Adb.key(k); return START_STICKY }
             else -> begin()
         }
         return START_STICKY
@@ -54,13 +55,21 @@ class TvService : Service() {
         val open = PendingIntent.getActivity(this, 20, Intent(this, MainActivity::class.java).putExtra("tv", true).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val remote = PendingIntent.getActivity(this, 21, Intent(this, MainActivity::class.java).putExtra("tvremote", true).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop = PendingIntent.getService(this, 22, Intent(this, TvService::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        fun key(k: Int) = PendingIntent.getService(this, 100 + k, Intent(this, TvService::class.java).setAction("key").putExtra("k", k), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        fun act(icon: Int, t: String, pi: PendingIntent) = Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, icon), t, pi).build()
         return (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "tv") else @Suppress("DEPRECATION") Notification.Builder(this))
             .setSmallIcon(R.drawable.ic_tv)
             .setContentTitle(L.t("Conectado a ", "Connected to ") + name)
-            .setContentText(L.t("Toca para abrir el Control de TV", "Tap to open TV control"))
-            .setContentIntent(open).setOngoing(true)
-            .addAction(Notification.Action.Builder(null, L.t("Control remoto", "Remote"), remote).build())
-            .addAction(Notification.Action.Builder(null, L.t("Detener", "Stop"), stop).build())
+            .setContentText(L.t("Toca para abrir el control remoto", "Tap to open the remote"))
+            .setContentIntent(remote).setOngoing(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .addAction(act(R.drawable.ic_n_voldown, L.t("Bajar volumen", "Volume down"), key(25)))
+            .addAction(act(R.drawable.ic_n_playpause, L.t("Pausa", "Pause"), key(85)))
+            .addAction(act(R.drawable.ic_n_volup, L.t("Subir volumen", "Volume up"), key(24)))
+            .addAction(act(R.drawable.ic_n_ok, "OK", key(23)))
+            .addAction(act(R.drawable.ic_n_stop, L.t("Detener", "Stop"), stop))
+            .setStyle(Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2))
+            .also { if (open.hashCode() == 0) it.setContentIntent(open) }
             .build()
     }
 

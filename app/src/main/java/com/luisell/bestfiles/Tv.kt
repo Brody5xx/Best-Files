@@ -453,6 +453,13 @@ class TvScreen(a: MainActivity) : Screen(a) {
     }
 
     private fun tools() {
+        val others = Adb.saved().filter { it.host != Adb.device?.host }
+        if (others.isNotEmpty()) {
+            col.addView(section(L.t("Otras TVs", "Other TVs")))
+            val card = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
+            for (d in others) card.addView(devRow(d.name, d.host + L.t("  ·  toca para cambiar", "  ·  tap to switch")) { connect(d.host, d.port, d.tls) })
+            col.addView(card, lp(MATCH, WRAP))
+        }
         col.addView(section(L.t("¿Qué quieres hacer?", "What do you want to do?")))
         val items = listOf(
             Triple("remote", L.t("Control remoto", "Remote"), L.t("Flechas, OK, volumen, teclado", "Arrows, OK, volume, keyboard")) to { a.push(RemoteCtlScreen(a)) },
@@ -600,7 +607,10 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a) {
         val outer = a.vbox()
         val bar = a.hbox().apply { setPadding(6.dp, 6.dp, 6.dp, 6.dp); minimumHeight = 60.dp }
         bar.addView(a.iconBtn("back") { a.onBackPressed() })
-        bar.addView(a.label(Adb.device?.name ?: L.t("Control remoto", "Remote"), 20f, Pal.text, true, 1), lp(0, WRAP, 1f).m(l = 4.dp))
+        val titleBox = a.hbox().apply { background = ripple(null, 14f); setPadding(6.dp, 6.dp, 6.dp, 6.dp); setOnClickListener { v -> switchTv(v) } }
+        titleBox.addView(a.label(Adb.device?.name ?: L.t("Control remoto", "Remote"), 20f, Pal.text, true, 1), lp(WRAP, WRAP).m(r = 6.dp))
+        if (Adb.saved().size > 1) titleBox.addView(ImageView(a).apply { setImageDrawable(Ic("chev", Pal.sub)); rotation = 90f }, lp(16.dp, 16.dp))
+        bar.addView(titleBox, lp(0, WRAP, 1f))
         bar.addView(a.iconBtn("power", Pal.danger) { Adb.key(26) })
         outer.addView(bar, lp(MATCH, WRAP))
         val col = a.vbox().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(16.dp, 0, 16.dp, 30.dp) }
@@ -616,6 +626,20 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a) {
         col.addView(TvExtra.launcherRow(a), lp(MATCH, WRAP).m(t = 4.dp, b = 14.dp))
         col.addView(r1, lp(MATCH, WRAP).m(t = 10.dp))
 
+        // botones o panel táctil
+        val modes = a.hbox().apply { background = round(Pal.card, 16f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
+        val padBox = FrameLayout(a)
+        val touch = touchpad()
+        var touchMode = Prefs.sp.getBoolean("tvTouch", false)
+        fun paintModes() {
+            for (i in 0 until modes.childCount) (modes.getChildAt(i) as TextView).apply { val on = (i == 1) == touchMode; setTextColor(if (on) Color.WHITE else Pal.text); background = ripple(if (on) round(Pal.accent, 12f) else null, 12f) }
+            padBox.getChildAt(0)?.visibility = if (touchMode) View.GONE else View.VISIBLE
+            touch.visibility = if (touchMode) View.VISIBLE else View.GONE
+        }
+        listOf(L.t("Botones", "Buttons"), L.t("Panel táctil", "Touchpad")).forEachIndexed { i, t ->
+            modes.addView(a.label(t, 14f, Pal.text, true).apply { gravity = Gravity.CENTER; setPadding(6.dp, 10.dp, 6.dp, 10.dp); setOnClickListener { touchMode = i == 1; Prefs.sp.edit().putBoolean("tvTouch", touchMode).apply(); paintModes() } }, lp(0, WRAP, 1f))
+        }
+        col.addView(modes, lp(MATCH, WRAP).m(t = 20.dp))
         // cruceta
         val pad = FrameLayout(a).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Pal.card) }; elevation = 6f.dp }
         fun arrow(icon: String, code: Int, g: Int, rot: Float) = FrameLayout(a).apply {
@@ -635,7 +659,10 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a) {
             setOnClickListener { it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); Adb.key(23) }; press(0.9f)
         }
         pad.addView(ok, FrameLayout.LayoutParams(96.dp, 96.dp, Gravity.CENTER))
-        col.addView(pad, lp(270.dp, 270.dp).m(t = 26.dp))
+        padBox.addView(pad, FrameLayout.LayoutParams(270.dp, 270.dp, Gravity.CENTER))
+        padBox.addView(touch, FrameLayout.LayoutParams(MATCH, 300.dp))
+        col.addView(padBox, lp(MATCH, WRAP).m(t = 18.dp))
+        paintModes()
 
         // volumen y reproducción
         val r2 = a.hbox().apply { gravity = Gravity.CENTER }
@@ -647,13 +674,83 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a) {
 
         // teclado
         val kb = a.hbox().apply { background = round(Pal.card, 18f); setPadding(14.dp, 0, 6.dp, 0) }
-        val et = a.inputField("", L.t("Escribir en la TV", "Type on the TV")).apply { background = null; setPadding(4.dp, 15.dp, 8.dp, 15.dp) }
+        val et = a.inputField("", L.t("Escribe aquí y sale en la TV", "Type here and it shows on the TV")).apply {
+            background = null; setPadding(4.dp, 15.dp, 8.dp, 15.dp)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+            typeface = android.graphics.Typeface.DEFAULT
+        }
+        // teclado en vivo: cada letra que escribes (o borras) se manda al momento
+        var last = ""
+        et.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                val now = s?.toString() ?: ""
+                var p = 0; while (p < now.length && p < last.length && now[p] == last[p]) p++
+                val dels = last.length - p; val adds = now.substring(p)
+                if (dels > 0) Adb.ex.execute { try { Adb.sh("input keyevent " + List(dels) { "67" }.joinToString(" ")) } catch (_: Exception) {} }
+                if (adds.isNotEmpty()) Adb.text(adds)
+                last = now
+            }
+        })
+        et.setOnEditorActionListener { _, _, _ -> Adb.key(66); true }
         kb.addView(et, lp(0, WRAP, 1f))
-        kb.addView(a.iconBtn("edit", Pal.accent) { val t = et.text.toString(); if (t.isNotEmpty()) { Adb.text(t); et.setText("") } })
-        kb.addView(a.iconBtn("backspace", Pal.sub) { Adb.key(67) })
+        kb.addView(a.iconBtn("backspace", Pal.sub) { if (et.text.isNotEmpty()) et.text.delete(et.text.length - 1, et.text.length) else Adb.key(67) })
+        kb.addView(a.iconBtn("check", Pal.accent) { Adb.key(66) })
         col.addView(kb, lp(MATCH, WRAP).m(t = 28.dp))
-        col.addView(a.label(L.t("Escribe en el cuadro y toca el lápiz para mandarlo a la TV (por ejemplo en un buscador).", "Type in the box and tap the pencil to send it to the TV (for example in a search box)."), 12.5f, Pal.sub).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP).m(t = 8.dp))
+        col.addView(a.label(L.t("Lo que escribes aparece en la TV al momento. La palomita es Enter (buscar).", "What you type appears on the TV right away. The check is Enter (search)."), 12.5f, Pal.sub).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP).m(t = 8.dp))
         for (i in 0 until col.childCount) col.getChildAt(i).popIn(50L * i, 18f)
+    }
+
+    /** Panel táctil: desliza = flechas, toque = OK, mantener = Atrás */
+    private fun touchpad(): View {
+        val box = FrameLayout(a).apply { background = round(Pal.card, 28f); elevation = 4f.dp }
+        val hint = a.label(L.t("Desliza para moverte\nToca para OK  ·  Mantén para Atrás", "Swipe to move\nTap for OK  ·  Hold for Back"), 14f, Pal.sub).apply { gravity = Gravity.CENTER }
+        box.addView(hint, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+        val dot = View(a).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Pal.accentSoft) }; alpha = 0f }
+        box.addView(dot, FrameLayout.LayoutParams(70.dp, 70.dp))
+        var sx = 0f; var sy = 0f; var ax = 0f; var ay = 0f; var t0 = 0L; var moved = false
+        val step = 46f.dp
+        val hold = Runnable { if (!moved) { box.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); Adb.key(4); moved = true } }
+        box.setOnTouchListener { v, e ->
+            dot.x = e.x - 35f.dp; dot.y = e.y - 35f.dp
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { sx = e.x; sy = e.y; ax = 0f; ay = 0f; t0 = System.currentTimeMillis(); moved = false; dot.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(120).start(); v.postDelayed(hold, 550) }
+                MotionEvent.ACTION_MOVE -> {
+                    ax += e.x - sx; ay += e.y - sy; sx = e.x; sy = e.y
+                    if (Math.abs(ax) > 10f.dp || Math.abs(ay) > 10f.dp) { if (!moved) v.removeCallbacks(hold); moved = true }
+                    while (Math.abs(ax) >= step || Math.abs(ay) >= step) {
+                        if (Math.abs(ax) >= Math.abs(ay)) { Adb.key(if (ax > 0) 22 else 21); ax -= Math.signum(ax) * step }
+                        else { Adb.key(if (ay > 0) 20 else 19); ay -= Math.signum(ay) * step }
+                        v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.removeCallbacks(hold)
+                    if (!moved && System.currentTimeMillis() - t0 < 500 && e.actionMasked == MotionEvent.ACTION_UP) { v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); Adb.key(23); dot.animate().scaleX(1.6f).scaleY(1.6f).alpha(0f).setDuration(250).start() }
+                    else dot.animate().alpha(0f).setDuration(200).start()
+                }
+            }
+            true
+        }
+        return box
+    }
+
+    /** Cambiar a otra TV guardada */
+    private fun switchTv(anchor: View) {
+        val others = Adb.saved().filter { it.host != Adb.device?.host }
+        if (others.isEmpty()) return
+        PopMenu.show(anchor, others.map { d ->
+            PopMenu.Item("tv", d.name) {
+                var dev: Adb.Device? = null
+                Ops.run(a, L.t("Cambiando a ", "Switching to ") + d.name, { dev = if (d.tls) Adb.connectTls(a, d.host, d.port.takeIf { it > 0 }) else Adb.connect(a, d.host, d.port) }) { err ->
+                    if (err != null || dev == null) { Snack.show(view, L.t("No se pudo conectar a ", "Couldn't connect to ") + d.name); return@run }
+                    TvService.start(a)
+                    a.pop(); a.push(RemoteCtlScreen(a), false)
+                }
+            }
+        })
     }
 
     override fun back(): Boolean { a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); return false }

@@ -81,7 +81,11 @@ class FileAdapter(
     override fun onBindViewHolder(h: VH, position: Int) {
         val it = items[position]
         h.name.text = it.name
-        h.sub?.text = subText?.invoke(it) ?: defaultSub(it)
+        val tag = Tags.get(it.path)
+        if (tag != null && tag.color >= 0) { h.name.setCompoundDrawablesRelativeWithIntrinsicBounds(Tags.dot(tag.color), null, null, null); h.name.compoundDrawablePadding = 7.dp }
+        else h.name.setCompoundDrawablesRelative(null, null, null, null)
+        val base = subText?.invoke(it) ?: defaultSub(it)
+        h.sub?.text = if (tag != null && tag.note.isNotBlank()) tag.note.replace('\n', ' ') + "  ·  " + base else base
         val k = it.kind
         h.icon.setImageDrawable(Ic(if (k == Kind.FOLDER) "folderfill" else k.icon, k.color))
         h.thumbBox.background = round(if (k == Kind.FOLDER) (k.color and 0x00FFFFFF or 0x26000000) else (k.color and 0x00FFFFFF or 0x1F000000), if (grid) 16f else 14f)
