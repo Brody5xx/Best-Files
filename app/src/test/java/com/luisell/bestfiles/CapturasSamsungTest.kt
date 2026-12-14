@@ -37,6 +37,15 @@ class CapturasSamsungTest {
         Adb.device = Adb.Device("TV de la sala", "10.0.0.5")
         act.push(RemoteCtlScreen(act), false); idle()
         shot(act.window.decorView, "98_control")
+        Soundbar.link(Soundbar.probe("127.0.0.2")!!)
+        Scenes.add(Scenes.Scene("Ver película", true, 2, true, "D_IN", 15, "com.netflix.ninja", "", "Netflix"))
+        act.push(RemoteCtlScreen(act), false); idle()
+        shot(act.window.decorView, "99_control2")
+        act.push(SoundbarScreen(act), false); idle()
+        shot(act.window.decorView, "100_barra")
+        Scenes.edit(act, Scenes.all().first()) {}; idle()
+        val dlgs = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        shot(dlgs.window!!.decorView, "101_escena")
         Samsung.disconnect()
     }
 }

@@ -98,6 +98,7 @@ class Ic(val name: String, var color: Int, private val sw: Float = 1.8f) : Drawa
                 ln(10f, 6f, 10f, 8.5f); ln(13f, 6f, 13f, 8.5f); ln(16f, 6f, 16f, 8.5f)
             }
             "play" -> path(true) { moveTo(8f, 5f); lineTo(19f, 12f); lineTo(8f, 19f); close() }
+            "mic" -> { rr(9f, 3f, 15f, 14f, 3f, false); path { moveTo(5.5f, 11f); quadTo(5.5f, 17.5f, 12f, 17.5f); quadTo(18.5f, 17.5f, 18.5f, 11f) }; ln(12f, 17.5f, 12f, 21f); ln(9f, 21f, 15f, 21f) }
             "hdmi" -> { rr(3.5f, 5f, 20.5f, 16f, 2f, false); ln(8f, 20f, 16f, 20f); ln(12f, 16f, 12f, 20f); path { moveTo(9f, 10.5f); lineTo(15f, 10.5f); moveTo(12.5f, 8f); lineTo(15f, 10.5f); lineTo(12.5f, 13f) } }
             "refresh" -> { path { moveTo(19f, 12f); quadTo(19f, 19f, 12f, 19f); quadTo(5f, 19f, 5f, 12f); quadTo(5f, 5f, 12f, 5f); quadTo(15.5f, 5f, 17.5f, 7.5f) }; path { moveTo(18f, 3.5f); lineTo(18f, 8f); lineTo(13.5f, 8f) } }
             "pause" -> { rr(6.5f, 5f, 10f, 19f, 1f, true); rr(14f, 5f, 17.5f, 19f, 1f, true) }

@@ -194,7 +194,7 @@ object Samsung {
 }
 
 // =================== PANTALLA DEL CONTROL SAMSUNG ===================
-class SamsungScreen(a: MainActivity) : Screen(a) {
+class SamsungScreen(a: MainActivity) : Screen(a), VolumeKeys {
     override val view = FrameLayout(a)
     private val status = a.label("", 13f, Pal.sub, lines = 2)
     private val appsRow = a.hbox()
@@ -210,6 +210,7 @@ class SamsungScreen(a: MainActivity) : Screen(a) {
         tc.addView(a.label(Samsung.tv?.name ?: "Samsung TV", 20f, Pal.text, true, 1), lp(MATCH, WRAP))
         tc.addView(status, lp(MATCH, WRAP).m(t = 2.dp))
         bar.addView(tc, lp(0, WRAP, 1f).m(l = 4.dp))
+        bar.addView(a.iconBtn("mic", Pal.accent) { Voice.listen(a) { view } })
         bar.addView(a.iconBtn("more") { v -> PopMenu.show(v, listOf(
             PopMenu.Item("refresh", L.t("Volver a conectar", "Reconnect")) { Samsung.disconnect(); Samsung.connect() },
             PopMenu.Item("trash", L.t("Quitar esta TV", "Remove this TV")) { Samsung.unlink(); a.pop() },
@@ -224,6 +225,8 @@ class SamsungScreen(a: MainActivity) : Screen(a) {
         outer.addView(ScrollView(a).apply { addView(col) }, lp(MATCH, 0, 1f))
         view.addView(outer, FrameLayout.LayoutParams(MATCH, MATCH))
 
+        // escenas
+        col.addView(Scenes.row(a) { view }, lp(MATCH, WRAP).m(b = 12.dp))
         // apps de la TV
         col.addView(HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(appsRow) }, lp(MATCH, WRAP).m(b = 14.dp))
 
@@ -253,7 +256,7 @@ class SamsungScreen(a: MainActivity) : Screen(a) {
         col.addView(pad, lp(270.dp, 270.dp).m(t = 22.dp))
 
         // volumen (barra de sonido) y canales
-        col.addView(a.label(L.t("Volumen de la TV y la barra de sonido", "TV and soundbar volume"), 13f, Pal.sub, true).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP).m(t = 26.dp))
+        col.addView(a.label(if (Soundbar.linked) L.t("Volumen de la barra de sonido", "Soundbar volume") else L.t("Volumen de la TV", "TV volume"), 13f, Pal.sub, true).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP).m(t = 26.dp))
         val r2 = a.hbox().apply { gravity = Gravity.CENTER }
         for ((ic, k) in listOf("voldown" to "KEY_VOLDOWN", "mute" to "KEY_MUTE", "volup" to "KEY_VOLUP")) r2.addView(btn(ic, k, 58, repeat = k != "KEY_MUTE"), lp(WRAP, WRAP).m(l = 12.dp, r = 12.dp))
         col.addView(r2, lp(MATCH, WRAP).m(t = 10.dp))
@@ -283,12 +286,18 @@ class SamsungScreen(a: MainActivity) : Screen(a) {
         val box = a.vbox().apply { gravity = Gravity.CENTER_HORIZONTAL }
         val v = FrameLayout(a).apply { background = ripple(round(Pal.card, size / 2f), size / 2f); elevation = 2f.dp }
         v.addView(ImageView(a).apply { setImageDrawable(Ic(icon, Pal.text, 2f)); rotation = rot }, FrameLayout.LayoutParams((size * 0.42f).toInt().dp, (size * 0.42f).toInt().dp, Gravity.CENTER))
-        v.setOnClickListener { it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); Samsung.key(k) }
-        if (repeat) v.setOnLongClickListener { x -> val r = object : Runnable { override fun run() { if (x.isPressed) { Samsung.key(k); x.postDelayed(this, 150) } } }; r.run(); true }
+        v.setOnClickListener { it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); send(k) }
+        if (repeat) v.setOnLongClickListener { x -> val r = object : Runnable { override fun run() { if (x.isPressed) { send(k); x.postDelayed(this, 180) } } }; r.run(); true }
         v.press(0.9f)
         box.addView(v, lp(size.dp, size.dp))
         if (label != null) box.addView(a.label(label, 11.5f, Pal.sub).apply { gravity = Gravity.CENTER }, lp(WRAP, WRAP).m(t = 5.dp))
         return box
+    }
+
+    /** El volumen va a la barra si está agregada; lo demás a la TV */
+    private fun send(k: String) {
+        if (Soundbar.linked) when (k) { "KEY_VOLUP" -> { Soundbar.volUp(); return }; "KEY_VOLDOWN" -> { Soundbar.volDown(); return }; "KEY_MUTE" -> { Soundbar.mute(); return } }
+        Samsung.key(k)
     }
 
     private fun refresh() {

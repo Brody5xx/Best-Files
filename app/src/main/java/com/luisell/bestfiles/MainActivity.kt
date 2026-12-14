@@ -84,10 +84,41 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 78 && resultCode == RESULT_OK) { saveScan(data); return }
+        if (requestCode == 79) { val cb = voiceCb; voiceCb = null; cb?.invoke(if (resultCode == RESULT_OK) data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS) else null); return }
         if (requestCode != 77 || resultCode != RESULT_OK || data == null) return
         val out = ArrayList<Uri>()
         data.clipData?.let { c -> for (i in 0 until c.itemCount) out.add(c.getItemAt(i).uri) } ?: data.data?.let { out.add(it) }
         pickCb?.invoke(out); pickCb = null
+    }
+
+    // ----- control por voz -----
+    private var voiceCb: ((List<String>?) -> Unit)? = null
+    fun listen(cb: (List<String>?) -> Unit) {
+        val i = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
+            .putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, L.t("Di qué quieres hacer. Ej: sube el volumen, abre YouTube, apaga todo", "Say what to do. E.g.: volume up, open YouTube, turn off everything"))
+        voiceCb = cb
+        try { @Suppress("DEPRECATION") startActivityForResult(i, 79) }
+        catch (_: Exception) { voiceCb = null; toast(L.t("Este teléfono no tiene reconocimiento de voz (instala la app de Google)", "This phone has no speech recognition (install the Google app)")) }
+    }
+
+    // ----- botones de volumen del teléfono para la TV -----
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val k = event.keyCode
+        val top = stack.lastOrNull()
+        if ((k == android.view.KeyEvent.KEYCODE_VOLUME_UP || k == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) && top is VolumeKeys && Prefs.sp.getBoolean("volKeys", true)) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+                val up = k == android.view.KeyEvent.KEYCODE_VOLUME_UP
+                if (top is SoundbarScreen) top.volKey(up)
+                else if (top is SamsungScreen) { if (Soundbar.linked) { if (up) Soundbar.volUp() else Soundbar.volDown() } else Samsung.key(if (up) "KEY_VOLUP" else "KEY_VOLDOWN") }
+                else if (up) Vol.up() else Vol.down()
+                host.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -294,7 +325,7 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         val tools = Find.values().map { f ->
             val s = if (f == Find.LOCKED) lockedSub else a.label(when (f) {
                 Find.RECENT -> L.t("Lo último", "Latest"); Find.LARGE -> L.t("Libera espacio", "Free up space")
-                Find.DUPES -> L.t("Archivos repetidos", "Repeated files"); Find.EMPTY -> L.t("Para limpiar", "To clean up")
+                Find.DUPES -> L.t("Archivos repetidos", "Repeated files"); Find.SIMILAR -> L.t("Ráfagas y copias", "Bursts and copies"); Find.EMPTY -> L.t("Para limpiar", "To clean up")
                 else -> L.t("Fotos y videos ocultos", "Hidden photos and videos") }, 11.5f, Pal.sub, lines = 2)
             sTools[f] = s
             tile(f.icon, f.color, f.title, s) { a.push(FilesScreen(a, Mode.Finder(f))) }

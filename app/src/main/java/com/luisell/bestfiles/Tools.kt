@@ -124,6 +124,7 @@ enum class Find(val es: String, val en: String, val icon: String, val color: Int
     HIDDEN("Ocultos", "Hidden", "hidden", 0xFF8B5CF6.toInt()),
     LOCKED("Cifrados", "Encrypted", "lock", 0xFF10B981.toInt()),
     DUPES("Duplicados", "Duplicates", "copies", 0xFFEC4899.toInt()),
+    SIMILAR("Fotos parecidas", "Similar photos", "gallery", 0xFF22B07D.toInt()),
     EMPTY("Carpetas vacías", "Empty folders", "folder", 0xFF64748B.toInt());
     val title get() = L.t(es, en)
 }
@@ -195,6 +196,7 @@ object Finder {
             }
             out
         }
+        Find.SIMILAR -> Similar.find(ctx, stop)
         Find.RECENT -> Cats.recent(ctx, 300)
         Find.LARGE -> {
             val q = PriorityQueue<File>(compareBy { it.length() })
@@ -216,5 +218,101 @@ object Finder {
             walk(ctx, { stop() || out.size >= 5000 }) { f, _ -> if (Crypt.isLocked(f.name)) out.add(FItem(f, isDir = false)) }
             out.sortedByDescending { it.modified }
         }
+    }
+}
+
+
+/**
+ * Fotos parecidas: cada foto se achica a 9x8 puntos en gris y se saca su "huella" (64 bits).
+ * Dos fotos con huellas casi iguales se ven casi iguales (ráfagas, copias reenviadas, la misma foto en otro tamaño).
+ * Las huellas se guardan, así la segunda vez es mucho más rápido.
+ */
+object Similar {
+    private class Ph(val path: String, val size: Long, val mod: Long, val w: Int, val h: Int, var hash: Long = 0L, var ok: Boolean = false)
+
+    private fun dhash(b: android.graphics.Bitmap): Long {
+        val s = android.graphics.Bitmap.createScaledBitmap(b, 9, 8, true)
+        var h = 0L
+        for (y in 0 until 8) {
+            var prev = -1
+            for (x in 0 until 9) {
+                val c = s.getPixel(x, y)
+                val g = ((c shr 16 and 255) * 299 + (c shr 8 and 255) * 587 + (c and 255) * 114) / 1000
+                if (x > 0) { h = h shl 1; if (g > prev) h = h or 1L }
+                prev = g
+            }
+        }
+        if (s !== b) s.recycle()
+        return h
+    }
+
+    private fun thumb(ctx: Context, id: Long, path: String): android.graphics.Bitmap? = try {
+        if (android.os.Build.VERSION.SDK_INT >= 29) ctx.contentResolver.loadThumbnail(android.content.ContentUris.withAppendedId(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id), android.util.Size(64, 64), null)
+        else {
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(path, o)
+            var ss = 1; while (o.outWidth / (ss * 2) >= 64 && o.outHeight / (ss * 2) >= 64) ss *= 2
+            android.graphics.BitmapFactory.decodeFile(path, android.graphics.BitmapFactory.Options().apply { inSampleSize = ss })
+        }
+    } catch (_: Throwable) { null }
+
+    fun find(ctx: Context, stop: () -> Boolean): List<FItem> {
+        val trash = Trash.dir.absolutePath; val vault = Vault.path
+        val items = ArrayList<Ph>(); val ids = ArrayList<Long>()
+        val proj = arrayOf(android.provider.MediaStore.Images.Media._ID, android.provider.MediaStore.Images.Media.DATA, android.provider.MediaStore.Images.Media.SIZE,
+            android.provider.MediaStore.Images.Media.DATE_MODIFIED, android.provider.MediaStore.Images.Media.WIDTH, android.provider.MediaStore.Images.Media.HEIGHT)
+        try {
+            ctx.contentResolver.query(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, proj, null, null, android.provider.MediaStore.Images.Media.DATE_MODIFIED + " DESC")?.use { c ->
+                while (c.moveToNext() && items.size < 15000) {
+                    val p = c.getString(1) ?: continue
+                    if (p.startsWith(trash) || p.startsWith(vault) || p.contains("/.")) continue
+                    val sz = c.getLong(2); if (sz < 8 * 1024) continue
+                    items.add(Ph(p, sz, c.getLong(3), c.getInt(4), c.getInt(5))); ids.add(c.getLong(0))
+                }
+            }
+        } catch (_: Exception) {}
+        // huellas guardadas
+        val cacheF = File(ctx.filesDir, "huellas.txt")
+        val cache = HashMap<String, Long>()
+        try { cacheF.forEachLine { l -> val i = l.lastIndexOf('|'); if (i > 0) cache[l.substring(0, i)] = l.substring(i + 1).toLongOrNull() ?: return@forEachLine } } catch (_: Exception) {}
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        for ((n, ph) in items.withIndex()) {
+            val key = "${ph.path}|${ph.size}|${ph.mod}"
+            val got = cache[key]
+            if (got != null) { ph.hash = got; ph.ok = true; continue }
+            pool.execute {
+                if (stop()) return@execute
+                val b = thumb(ctx, ids[n], ph.path) ?: return@execute
+                ph.hash = dhash(b); ph.ok = true; b.recycle()
+            }
+        }
+        pool.shutdown(); pool.awaitTermination(30, java.util.concurrent.TimeUnit.MINUTES)
+        if (stop()) return emptyList()
+        try { cacheF.bufferedWriter().use { w -> for (ph in items) if (ph.ok) { w.write("${ph.path}|${ph.size}|${ph.mod}|${ph.hash}"); w.newLine() } } } catch (_: Exception) {}
+
+        // agrupar: casi iguales siempre; un poco distintas solo si se tomaron con pocos minutos de diferencia
+        val ok = items.filter { it.ok }
+        val parent = IntArray(ok.size) { it }
+        fun root(i: Int): Int { var x = i; while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x] }; return x }
+        for (i in ok.indices) {
+            if (i % 500 == 0 && stop()) return emptyList()
+            val a = ok[i]
+            val ra = if (a.w > 0 && a.h > 0) a.w.toFloat() / a.h else 0f
+            for (j in i + 1 until ok.size) {
+                val b = ok[j]
+                val d = java.lang.Long.bitCount(a.hash xor b.hash)
+                if (d > 8) continue
+                val rb = if (b.w > 0 && b.h > 0) b.w.toFloat() / b.h else 0f
+                if (ra > 0 && rb > 0 && Math.abs(ra - rb) > 0.08f && Math.abs(ra - 1 / rb) > 0.08f) continue
+                if (d <= 4 || Math.abs(a.mod - b.mod) <= 600) { val x = root(i); val y = root(j); if (x != y) parent[x] = y }
+            }
+        }
+        val groups = ok.indices.groupBy { root(it) }.values.filter { it.size > 1 }
+            .map { g -> g.map { ok[it] }.sortedWith(compareByDescending<Ph> { it.w.toLong() * it.h }.thenByDescending { it.size }) }
+            .sortedByDescending { g -> g.drop(1).sumOf { it.size } }
+        val out = ArrayList<FItem>()
+        var gnum = 0
+        for (g in groups) { gnum++; for (ph in g) out.add(FItem(File(ph.path), isDir = false, extra = gnum)); if (out.size > 5000) break }
+        return out
     }
 }

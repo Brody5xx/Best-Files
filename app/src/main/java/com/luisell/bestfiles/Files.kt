@@ -186,9 +186,10 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             }
             is Mode.Finder -> {
                 bar.addView(ctx.iconBtn(if (grid) "list" else "grid") { toggleGrid(it as ImageView) })
-                if (mode.find == Find.DUPES || mode.find == Find.EMPTY) bar.addView(ctx.iconBtn("more") { v ->
+                if (mode.find == Find.DUPES || mode.find == Find.SIMILAR || mode.find == Find.EMPTY) bar.addView(ctx.iconBtn("more") { v ->
                     PopMenu.show(v, listOf(
                         if (mode.find == Find.DUPES) PopMenu.Item("selall", L.t("Seleccionar las copias (deja la original)", "Select copies (keep the original)")) { selectCopies() }
+                        else if (mode.find == Find.SIMILAR) PopMenu.Item("selall", L.t("Seleccionar las parecidas (deja la mejor de cada grupo)", "Select similar ones (keep the best of each group)")) { selectCopies() }
                         else PopMenu.Item("selall", L.t("Seleccionar todas", "Select all")) { selectAll() },
                         PopMenu.Item("help", L.t("¿Cómo funciona?", "How does it work?")) { a.push(GuideScreen(a, "clean")) },
                     ))
@@ -368,6 +369,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
                     Find.LARGE -> L.t("No hay archivos de más de 10 MB", "No files over 10 MB")
                     Find.HIDDEN -> L.t("No se encontró multimedia oculta", "No hidden media found")
                     Find.DUPES -> L.t("No hay archivos repetidos", "No duplicate files")
+                    Find.SIMILAR -> L.t("No hay fotos parecidas", "No similar photos")
                     Find.EMPTY -> L.t("No hay carpetas vacías", "No empty folders")
                     Find.LOCKED -> L.t("No hay archivos cifrados.\nSelecciona archivos y toca Más > Cifrar.", "No encrypted files.\nSelect files and tap More > Encrypt.")
                     else -> L.t("No hay archivos recientes", "No recent files")
