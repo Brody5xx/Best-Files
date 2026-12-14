@@ -103,6 +103,7 @@ class ViewerActivity : Activity() {
         countT = label("", 12f, 0xCCFFFFFF.toInt(), lines = 1)
         col.addView(titleT, lp(MATCH, WRAP)); col.addView(countT, lp(MATCH, WRAP).m(t = 3.dp))
         bar.addView(col, lp(0, WRAP, 1f).m(l = 4.dp))
+        bar.addView(iconBtn("textsize", Color.WHITE) { DocView.textSize = if (DocView.textSize >= 22f) 14f else DocView.textSize + 2f; show(kindOf(file.name, false), 0); toast(L.t("Tamaño de letra: ", "Text size: ") + DocView.textSize.toInt()) }.apply { tag = "textsize" })
         bar.addView(iconBtn("edit", Color.WHITE) { if (editing) save() else startEdit() }.apply { tag = "edit" })
         bar.addView(iconBtn("tv", Color.WHITE) { Cast.show(this, file) }.apply { tag = "tv" })
         bar.addView(iconBtn("share", Color.WHITE) { Open.share(this, listOf(file)) })
@@ -114,6 +115,7 @@ class ViewerActivity : Activity() {
 
     private fun setTitle() {
         titleT.text = file.name
+        (top as? android.view.ViewGroup)?.findViewWithTag<View>("textsize")?.visibility = if (DocView.canOpen(file.name)) View.VISIBLE else View.GONE
         (top as? android.view.ViewGroup)?.findViewWithTag<View>("edit")?.visibility = if (kindOf(file.name, false) == Kind.TEXT || file.length() == 0L) View.VISIBLE else View.GONE
         (top as? android.view.ViewGroup)?.findViewWithTag<View>("tv")?.visibility = kindOf(file.name, false).let { if (it == Kind.IMAGE || it == Kind.VIDEO || it == Kind.AUDIO) View.VISIBLE else View.GONE }
         countT.text = (if (siblings.size > 1) "${index + 1} / ${siblings.size}  ·  " else "") + fmtSize(file.length())
@@ -134,6 +136,7 @@ class ViewerActivity : Activity() {
             Kind.VIDEO -> videoView()
             Kind.AUDIO -> audioView()
             Kind.PDF -> pdfView()
+            Kind.DOC, Kind.BOOK -> DocView.build(this, file) { t -> titleT.text = t }
             else -> textView()
         }
         root.addView(v, 0, FrameLayout.LayoutParams(MATCH, MATCH))

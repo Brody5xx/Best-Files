@@ -74,6 +74,16 @@ class GuideScreen(a: MainActivity, private val focus: String? = null) : Screen(a
                 L.t("PDF: baja con el dedo. Abajo ves en qué página vas.", "PDF: scroll down. The page number shows at the bottom."),
                 L.t("Arriba hay botones para compartir, abrir con otra app y ver detalles.", "At the top there are buttons to share, open with another app and see details."),
             ), null),
+        Topic("docs", "book", 0xFF3D7BFF.toInt(), L.t("Leer Word, Excel y libros", "Read Word, Excel and books"),
+            L.t("Abre documentos de Word, hojas de Excel, presentaciones y libros EPUB dentro de la app, sin instalar nada más.",
+                "Open Word documents, Excel sheets, presentations and EPUB books inside the app, without installing anything else."),
+            listOf(
+                L.t("Toca un archivo .docx, .xlsx, .pptx o .epub y se abre aquí mismo.", "Tap a .docx, .xlsx, .pptx or .epub file and it opens right here."),
+                L.t("Con el botón Aa arriba cambias el tamaño de la letra.", "With the Aa button at the top you change the text size."),
+                L.t("En Excel, las pestañas de arriba cambian de hoja. Desliza para ver más columnas.", "In Excel, the tabs at the top switch sheets. Swipe to see more columns."),
+                L.t("En los libros, la app recuerda dónde te quedaste leyendo.", "In books, the app remembers where you stopped reading."),
+                L.t("Para editarlos, toca el botón de abrir con otra app.", "To edit them, tap the open-with button."),
+            )) { a.push(FilesScreen(a, Mode.Category(Cat.DOCS))) },
         Topic("zip", "zip", 0xFFF97316.toInt(), L.t("Comprimir y extraer ZIP", "Compress and extract ZIP"),
             L.t("Un ZIP mete muchos archivos en uno solo, más fácil de enviar y a veces más pequeño. Best Files también abre RAR, 7z, TAR y GZ.", "A ZIP puts many files into one, easier to send and sometimes smaller. Best Files also opens RAR, 7z, TAR and GZ."),
             listOf(
@@ -372,6 +382,12 @@ class GuideScreen(a: MainActivity, private val focus: String? = null) : Screen(a
         whatBox.addView(a.label(L.t("¿Para qué sirve?", "What is it for?"), 13f, Pal.accent, true), lp(MATCH, WRAP))
         whatBox.addView(a.label(t.what, 14.5f, Pal.text).apply { setLineSpacing(0f, 1.2f); setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom + 4.dp) }, lp(MATCH, WRAP).m(t = 6.dp))
         body.addView(whatBox, lp(MATCH, WRAP))
+        val demoBox = android.widget.FrameLayout(a).apply { background = round(Pal.bg, 16f) }
+        val hasDemo = GuideDemo.forTopic(t.id) != null
+        if (hasDemo) body.addView(demoBox, lp(MATCH, WRAP).m(t = 12.dp))
+        fun attachDemo() { if (hasDemo && demoBox.childCount == 0) GuideDemo.forTopic(t.id)?.let { demoBox.addView(GuideDemo(a, it), android.widget.FrameLayout.LayoutParams(MATCH, WRAP)) } }
+        fun detachDemo() { demoBox.removeAllViews() }
+        if (open) attachDemo()
         body.addView(a.label(L.t("Cómo se usa", "How to use it"), 13f, Pal.sub, true), lp(MATCH, WRAP).m(t = 16.dp, b = 4.dp))
         t.steps.forEachIndexed { i, s ->
             val r = a.hbox().apply { gravity = Gravity.TOP }
@@ -391,12 +407,13 @@ class GuideScreen(a: MainActivity, private val focus: String? = null) : Screen(a
             val show = body.visibility != View.VISIBLE
             chev.animate().rotation(if (show) 90f else 0f).setDuration(220).start()
             if (show) {
+                attachDemo()
                 body.visibility = View.VISIBLE
                 for (i in 0 until body.childCount) {
                     val c = body.getChildAt(i); c.alpha = 0f; c.translationY = 10f.dp
                     c.animate().alpha(1f).translationY(0f).setStartDelay(40L * i).setDuration(260).setInterpolator(DecelerateInterpolator(2f)).start()
                 }
-            } else body.visibility = View.GONE
+            } else { body.visibility = View.GONE; detachDemo() }
         }
         return card
     }

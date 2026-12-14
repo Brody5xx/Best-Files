@@ -111,7 +111,13 @@ object TvExtra {
                 cell.addView(name, lp(72.dp, WRAP).m(t = 6.dp))
                 cell.setOnClickListener { it.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); open(p, comp); a.toast(L.t("Abriendo ", "Opening ") + name.text) }
                 cell.press(0.9f)
-                Ops.main.post { row.addView(cell); cell.popIn(0, 10f) }
+                val q = TvIcons.quick(a, p)
+                Ops.main.post {
+                    row.addView(cell); cell.popIn(0, 10f)
+                    q?.label?.takeIf { it.isNotBlank() }?.let { name.text = it }
+                    q?.icon?.let { big.setImageBitmap(it); small.visibility = View.INVISIBLE; box.background = null }
+                }
+                if (q?.icon != null) continue
                 val info = try { TvIcons.get(a, p) } catch (_: Exception) { null }
                 Ops.main.post {
                     info?.label?.takeIf { it.isNotBlank() }?.let { name.text = it }

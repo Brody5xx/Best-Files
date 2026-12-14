@@ -802,7 +802,7 @@ class TvAppsScreen(a: MainActivity) : Screen(a) {
         Thread {
             for (p in pkgs) {
                 if (g != iconGen || view.parent == null && !view.isAttachedToWindow) break
-                val info = try { TvIcons.get(a, p) } catch (_: Exception) { null } ?: continue
+                val info = (TvIcons.quick(a, p)?.takeIf { it.icon != null }) ?: try { TvIcons.get(a, p) } catch (_: Exception) { null } ?: continue
                 Ops.main.post {
                     if (info.label.isNotBlank()) labels[p] = info.label
                     val (small, big, name) = views[p] ?: return@post

@@ -34,10 +34,12 @@ class Job {
 
 object Ops {
     val bg = Executors.newSingleThreadExecutor()
-    val io = Executors.newFixedThreadPool(2)
+    val io = Executors.newFixedThreadPool(4)
     val main = Handler(Looper.getMainLooper())
 
     /** Corre un trabajo; si tarda más de un ratito muestra la ventana de progreso */
+    /** Última vez que se cambiaron archivos (para refrescar el inicio) */
+    @Volatile var changed = 0L
     fun run(act: Activity, title: String, work: (Job) -> Unit, done: (Throwable?) -> Unit) {
         val job = Job()
         val pd = ProgressDlg(act, title) { job.cancel = true }
@@ -53,6 +55,7 @@ object Ops {
         bg.execute {
             var err: Throwable? = null
             try { work(job) } catch (t: Throwable) { err = t }
+            changed = System.currentTimeMillis()
             main.post {
                 finished = true
                 pd.dismiss()

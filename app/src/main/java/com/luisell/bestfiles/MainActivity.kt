@@ -509,6 +509,7 @@ class HomeScreen(a: MainActivity) : Screen(a) {
     }
 
     private fun load() {
+        lastLoad = System.currentTimeMillis()
         loadFavs()
         storageBox.removeAllViews()
         storageBox.addView(storageCard(Storage.root, true), lp(MATCH, WRAP))
@@ -545,7 +546,7 @@ class HomeScreen(a: MainActivity) : Screen(a) {
             box.setOnClickListener { _ ->
                 when (it.kind) {
                     Kind.IMAGE, Kind.VIDEO, Kind.AUDIO, Kind.PDF, Kind.TEXT -> ViewerActivity.open(a, it.file)
-                    else -> Open.with(a, it.file)
+                    else -> if (DocView.canOpen(it.file.name)) ViewerActivity.open(a, it.file) else Open.with(a, it.file)
                 }
             }
             box.press()
@@ -554,7 +555,12 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         }
     }
 
-    override fun resume() { load() }
+    private var lastLoad = 0L
+    override fun resume() {
+        // Regresar al inicio no vuelve a contar todo si se contó hace poco (más rápido)
+        if (System.currentTimeMillis() - lastLoad < 20_000 && Ops.changed < lastLoad) { loadFavs(); return }
+        load()
+    }
 }
 
 // =================== AJUSTES ===================

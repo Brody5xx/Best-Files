@@ -103,7 +103,24 @@ object TvIcons {
         d.setBounds(0, 0, s, s); d.draw(Canvas(b)); return b
     }
 
-    private const val VERSION = 2
+    private const val VERSION = 3
+    private val mem = HashMap<String, Info>()
+
+    /** Lo que ya está guardado, al instante (sin preguntarle a la TV) */
+    fun quick(c: Context, pkg: String): Info? {
+        mem[pkg]?.let { return it }
+        val m = dir(c).listFiles()?.filter { it.name.startsWith(pkg + "_") && it.name.endsWith(".json") }?.maxByOrNull { it.lastModified() } ?: return null
+        val png = File(m.path.removeSuffix(".json") + ".png")
+        val label = try { JSONObject(m.readText()).optString("label") } catch (_: Exception) { "" }
+        return Info(label, if (png.exists()) android.graphics.BitmapFactory.decodeFile(png.absolutePath) else null)
+    }
+
+    /** El ícono con el "tema" de la app (algunos íconos usan colores del tema y sin él fallan) */
+    private fun themed(res: android.content.res.Resources, ai: android.content.pm.ApplicationInfo, id: Int): Drawable {
+        val th = res.newTheme()
+        if (ai.theme != 0) try { th.applyStyle(ai.theme, true) } catch (_: Exception) {}
+        return try { res.getDrawable(id, th) } catch (e: Exception) { @Suppress("DEPRECATION") try { res.getDrawable(id) } catch (_: Exception) { throw e } }
+    }
 
     /** Devuelve nombre e ícono (los guarda para no repetir) */
     fun get(c: Context, pkg: String): Info? {
@@ -165,8 +182,7 @@ object TvIcons {
                 val id = listOf(ai.icon, ai.banner).firstOrNull { it != 0 }
                     ?: pi.activities?.firstNotNullOfOrNull { a -> listOf(a.icon, a.banner).firstOrNull { it != 0 } } ?: break
                 try {
-                    @Suppress("DEPRECATION") val d = res.getDrawable(id)
-                    icon = toBitmap(d)
+                    icon = toBitmap(themed(res, ai, id))
                     break
                 } catch (e: Exception) {
                     // el mensaje dice qué archivo falta: lo buscamos en todas las partes y probamos otra vez
@@ -182,7 +198,7 @@ object TvIcons {
                 }
             }
             // último recurso: si la app es chica, bajarla completa (solo para sacar el ícono)
-            if (icon == null && pull != null && list.sumOf { it.second } < 45_000_000L) {
+            if (icon == null && pull != null && list.sumOf { it.second } < 160_000_000L) {
                 val tmp = File(c.cacheDir, "fullicon").apply { deleteRecursively(); mkdirs() }
                 try {
                     val files = list.mapIndexed { i, (p, _) -> File(tmp, if (i == 0) "base.apk" else "s$i.apk").also { pull(p, it) } }
@@ -193,13 +209,13 @@ object TvIcons {
                         if (files.size > 1) { ai.splitSourceDirs = files.drop(1).map { it.absolutePath }.toTypedArray(); ai.splitPublicSourceDirs = ai.splitSourceDirs }
                         if (label.isEmpty()) label = ai.loadLabel(pm).toString()
                         val id = listOf(ai.icon, ai.banner).firstOrNull { it != 0 } ?: pi.activities?.firstNotNullOfOrNull { a -> listOf(a.icon, a.banner).firstOrNull { it != 0 } }
-                        if (id != null) @Suppress("DEPRECATION") { icon = toBitmap(pm.getResourcesForApplication(ai).getDrawable(id)) }
+                        if (id != null) icon = try { toBitmap(themed(pm.getResourcesForApplication(ai), ai, id)) } catch (_: Exception) { toBitmap(ai.loadIcon(pm)) }
                     }
                 } catch (_: Exception) {} finally { tmp.deleteRecursively() }
             }
         } finally { c.cacheDir.listFiles()?.filter { it.name.startsWith("mini_$pkg") }?.forEach { it.delete() } }
         meta.writeText(JSONObject().put("label", label).put("v", VERSION).toString())
         icon?.let { b -> FileOutputStream(png).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
-        return Info(label, icon)
+        return Info(label, icon).also { mem[pkg] = it }
     }
 }

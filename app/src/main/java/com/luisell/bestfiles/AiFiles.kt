@@ -71,8 +71,7 @@ object TextOut {
         for (p in parts) {
             val e = z.getEntry(p) ?: continue
             val x = z.getInputStream(e).bufferedReader().readText()
-            sb.append(x.replace(Regex("</w:p>|</a:p>|</text:p>|</si>"), "\n").replace(Regex("<[^>]+>"), "")
-                .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'")).append("\n")
+            sb.append(DocView.unesc(x.replace(Regex("</w:p>|</a:p>|</text:p>|</si>"), "\n").replace(Regex("<[^>]+>"), ""))).append("\n")
             if (sb.length > MAX) break
         }
         sb.toString().replace(Regex("\n{3,}"), "\n\n").trim().take(MAX)
@@ -80,7 +79,7 @@ object TextOut {
 
     /** Excel: hojas con sus filas y columnas */
     private fun xlsx(f: File): String = ZipFile(f).use { z ->
-        fun unesc(t: String) = t.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'")
+        fun unesc(t: String) = DocView.unesc(t)
         val shared = z.getEntry("xl/sharedStrings.xml")?.let { e ->
             Regex("<si>(.*?)</si>", RegexOption.DOT_MATCHES_ALL).findAll(z.getInputStream(e).bufferedReader().readText())
                 .map { m -> unesc(Regex("<t[^>]*>(.*?)</t>", RegexOption.DOT_MATCHES_ALL).findAll(m.groupValues[1]).joinToString("") { it.groupValues[1] }) }.toList()
