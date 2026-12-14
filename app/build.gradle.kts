@@ -87,6 +87,12 @@ dependencies {
     // Escanear documentos (cámara -> PDF) y códigos QR
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
     implementation("com.google.zxing:core:3.5.3")
+    // Reducir videos (720p)
+    implementation("androidx.media3:media3-transformer:1.4.1")
+    implementation("androidx.media3:media3-effect:1.4.1")
+    implementation("androidx.media3:media3-common:1.4.1")
+    // Leer el texto de fotos y PDF para la IA (letras normales y chino, sin internet)
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.13")
 }

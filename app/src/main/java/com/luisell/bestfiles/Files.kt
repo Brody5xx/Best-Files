@@ -494,6 +494,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             Kind.LOCKED -> decryptDialog(listOf(it.file))
             Kind.IMAGE, Kind.VIDEO, Kind.AUDIO, Kind.PDF, Kind.TEXT -> ViewerActivity.open(a, it.file)
             Kind.ZIP -> if (Extract.canExtract(it.name)) Dlg(ctx).title(it.name).message(fmtSize(it.size))
+                .apply { if (extOf(it.name) == "zip") option("eye", L.t("Ver contenido", "View contents")) { a.push(ZipScreen(a, it.file)) } }
                 .option("extract", L.t("Extraer aquí", "Extract here")) { extract(it.file) }
                 .option("open", L.t("Abrir con otra app", "Open with another app")) { Open.with(a, it.file, true) }
                 .show() else Open.with(a, it.file, true)
@@ -547,7 +548,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
     private fun updateSel() {
         val n = adapter.selected.size
         selCount.text = if (L.es) "$n seleccionado" + (if (n == 1) "" else "s") else "$n selected"
-        renameBtn?.alpha = if (n == 1) 1f else 0.35f
+        renameBtn?.alpha = 1f
     }
 
     override fun back(): Boolean {
@@ -598,6 +599,16 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         val sel = adapter.selectedItems()
         val items = ArrayList<PopMenu.Item>()
         items.add(PopMenu.Item("zip", L.t("Comprimir (ZIP)", "Compress (ZIP)")) { zip() })
+        if (sel.size == 1 && !sel[0].isDir && TextOut.canRead(sel[0].file)) items.add(PopMenu.Item("spark", L.t("Preguntar a la IA", "Ask the AI")) { exitSelection(); a.push(AiScreen(a, sel[0].file)) })
+        if (sel.any { it.kind == Kind.IMAGE || it.kind == Kind.VIDEO }) items.add(PopMenu.Item("shrink", L.t("Reducir tamaño", "Reduce size")) {
+            val fs = sel.filter { it.kind == Kind.IMAGE || it.kind == Kind.VIDEO }.map { it.file }; exitSelection(); MediaTools.compress(a, fs, view) { refresh() }
+        })
+        if (sel.isNotEmpty() && sel.all { it.kind == Kind.IMAGE }) items.add(PopMenu.Item("pdf", L.t("Crear PDF con las fotos", "Make PDF from photos")) {
+            val fs = sel.map { it.file }; exitSelection(); MediaTools.photosToPdf(a, fs, view) { refresh() }
+        })
+        if (sel.size > 1 && !isTrash) items.add(PopMenu.Item("edit", L.t("Renombrar varios", "Batch rename")) {
+            val fs = sel.map { it.file }; exitSelection(); MediaTools.batchRename(a, fs, view) { refresh() }
+        })
         items.add(PopMenu.Item("share", L.t("Compartir", "Share")) { Open.share(a, sel.map { it.file }) })
         if (sel.size == 1 && sel[0].kind.let { it == Kind.IMAGE || it == Kind.VIDEO || it == Kind.AUDIO })
             items.add(PopMenu.Item("tv", L.t("Ver en la TV", "Show on TV")) { exitSelection(); Cast.show(a, sel[0].file) })
@@ -712,7 +723,8 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
 
     private fun rename() {
         val sel = adapter.selectedItems()
-        if (sel.size != 1) { ctx.toast(L.t("Elige solo un elemento para renombrar", "Pick just one item to rename")); return }
+        if (sel.size > 1) { val fs = sel.map { it.file }; exitSelection(); MediaTools.batchRename(a, fs, view) { refresh() }; return }
+        if (sel.size != 1) return
         val it = sel[0]
         a.askName(L.t("Renombrar", "Rename"), it.name, L.t("Guardar", "Save"), !it.isDir) { n ->
             if (n == it.name) return@askName

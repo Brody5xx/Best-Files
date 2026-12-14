@@ -105,6 +105,11 @@ class MainActivity : Activity() {
         override fun onReceive(c: Context?, i: Intent?) { Vault.unlocked = false }
     }
 
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent?.getBooleanExtra("music", false) == true && hasAccess() && stack.lastOrNull() !is NowPlayingScreen) push(NowPlayingScreen(this))
+    }
+
     override fun onUserLeaveHint() { super.onUserLeaveHint(); Vault.unlocked = false }
 
     override fun onDestroy() { super.onDestroy(); try { unregisterReceiver(screenOff) } catch (_: Exception) {} }
@@ -382,6 +387,8 @@ class HomeScreen(a: MainActivity) : Screen(a) {
             when (c) {
                 Cat.DOWNLOADS -> a.push(FilesScreen(a, Mode.Folder(File(Storage.root, "Download"))))
                 Cat.APPS -> a.push(AppsScreen(a))
+                Cat.IMAGES -> a.push(GalleryScreen(a))
+                Cat.AUDIO -> a.push(MusicScreen(a))
                 else -> a.push(FilesScreen(a, Mode.Category(c)))
             }
         }
