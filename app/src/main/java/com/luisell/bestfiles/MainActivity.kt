@@ -33,6 +33,8 @@ abstract class Screen(val a: MainActivity) {
     abstract val view: View
     open fun back(): Boolean = false
     open fun resume() {}
+    /** Se llama siempre que la pantalla se cierra (con atrás o porque la app la cerró) */
+    open fun closed() {}
 }
 
 class MainActivity : Activity() {
@@ -128,8 +130,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Prefs.init(this); Vault.init(this); L.update(); Pal.update(this)
+        Prefs.init(this); Vault.init(this); History.init(this); L.update(); Pal.update(this)
         TempMedia.start(this)
+        if (hasAccess()) Backup.auto(this)
         paintBars()
         host = FrameLayout(this).apply { setBackgroundColor(Pal.bg) }
         setContentView(host)
@@ -193,6 +196,7 @@ class MainActivity : Activity() {
     }
 
     private fun start() {
+        stack.forEach { try { it.closed() } catch (_: Exception) {} }
         stack.clear(); host.removeAllViews()
         push(HomeScreen(this), false)
         if (reopenSettings) { reopenSettings = false; push(SettingsScreen(this), false) }
@@ -224,6 +228,7 @@ class MainActivity : Activity() {
     fun pop() {
         if (stack.size < 2) return
         val s = stack.removeAt(stack.size - 1)
+        try { s.closed() } catch (_: Exception) {}
         val prev = stack.last()
         hideKeyboard()
         val w = host.width.toFloat()
@@ -341,6 +346,9 @@ class HomeScreen(a: MainActivity) : Screen(a) {
             tile("clouddl", 0xFF3D7BFF.toInt(), L.t("Descargar", "Download"), a.label(L.t("Desde un enlace", "From a link"), 11.5f, Pal.sub, lines = 2)) { downloadLink() },
             tile("trash", Pal.danger, L.t("Papelera", "Trash"), trashSub) { a.push(FilesScreen(a, Mode.TrashBin)) },
             tile("broom", 0xFF22B07D.toInt(), L.t("Limpiador", "Cleaner"), a.label(L.t("Libera espacio con un toque", "Free space in one tap"), 11.5f, Pal.sub, lines = 2)) { a.push(CleanerScreen(a)) },
+            tile("search", 0xFF0EA5E9.toInt(), L.t("Buscar en fotos", "Search photos"), a.label(L.t("Por lo que tienen o su texto", "By what's in them or their text"), 11.5f, Pal.sub, lines = 2)) { a.push(PhotoSearchScreen(a)) },
+            tile("history", 0xFF64748B.toInt(), L.t("Historial", "History"), a.label(L.t("Deshacer lo que hiciste", "Undo what you did"), 11.5f, Pal.sub, lines = 2)) { a.push(HistoryScreen(a)) },
+            tile("download", 0xFF0891B2.toInt(), L.t("Ordenar descargas", "Sort downloads"), a.label(L.t("Cada archivo a su carpeta", "Every file to its folder"), 11.5f, Pal.sub, lines = 2)) { a.push(SorterScreen(a)) },
             tile("clock", 0xFF6366F1.toInt(), L.t("Temporales", "Temporary"), a.label(L.t("Capturas que se borran solas", "Screenshots that delete themselves"), 11.5f, Pal.sub, lines = 2)) { a.push(TempScreen(a)) },
             tile("video", 0xFFE5484D.toInt(), L.t("Videos grandes", "Big videos"), a.label(L.t("Reducirlos sin que se vean mal", "Shrink them, still look good"), 11.5f, Pal.sub, lines = 2)) { a.push(BigVideosScreen(a)) },
             tile("scan", 0xFFEF4444.toInt(), L.t("Escanear", "Scan"), a.label(L.t("Papel a PDF con la cámara", "Paper to PDF with the camera"), 11.5f, Pal.sub, lines = 2)) { a.scanDoc() },
@@ -616,6 +624,25 @@ class HomeScreen(a: MainActivity) : Screen(a) {
 class SettingsScreen(a: MainActivity) : Screen(a) {
     override val view = FrameLayout(a)
 
+    /** Elegir una copia guardada y recuperarla */
+    private fun restorePick() {
+        val l = Backup.files()
+        if (l.isEmpty()) { Dlg(a).title(L.t("No encontré copias", "No backups found")).message(L.t("Pon el archivo BestFiles-ajustes....json en Documents/Best Files o en Download y vuelve a intentar.", "Put the BestFiles-ajustes....json file in Documents/Best Files or Download and try again.")).btn("OK").show(); return }
+        val d = Dlg(a).title(L.t("Elige una copia", "Pick a backup"))
+        for (f in l.take(8)) d.option("upload", f.name.removePrefix("BestFiles-ajustes-").removeSuffix(".json").replace("auto-", L.t("auto ", "auto "))) {
+            val sum = try { Backup.summary(f) } catch (e: Exception) { a.toast(e.message ?: ""); return@option }
+            Dlg(a).title(L.t("¿Recuperar esta copia?", "Restore this backup?"))
+                .message(sum + "\n\n" + L.t("Tus ajustes actuales se reemplazan por los de la copia.", "Your current settings will be replaced by the backup's."))
+                .btn(L.t("Cancelar", "Cancel"), Pal.sub)
+                .btn(L.t("Recuperar", "Restore")) {
+                    try { Backup.restore(a, f); Adb.disconnect(); a.toast(L.t("Listo. Ajustes recuperados.", "Done. Settings restored.")); a.restyle() }
+                    catch (e: Exception) { a.toast(L.t("No se pudo: ", "Couldn't: ") + (e.message ?: "")) }
+                }.show()
+        }
+        d.btn(L.t("Cerrar", "Close"), Pal.sub)
+        d.show()
+    }
+
     init {
         view.setBackgroundColor(Pal.bg)
         val col = a.vbox().apply { setPadding(16.dp, 0, 16.dp, 30.dp) }
@@ -716,6 +743,37 @@ class SettingsScreen(a: MainActivity) : Screen(a) {
         })
         vc.addView(sr, lp(MATCH, WRAP))
         col.addView(vc, lp(MATCH, WRAP))
+
+        // copia de los ajustes
+        col.addView(head("upload", L.t("Copia de tus ajustes", "Backup of your settings")))
+        val bc = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
+        fun brow(icon: String, t: String, sub: String, on: () -> Unit) = a.hbox().apply {
+            setPadding(12.dp, 12.dp, 12.dp, 12.dp); background = ripple(null, 16f)
+            addView(ImageView(a).apply { setImageDrawable(Ic(icon, Pal.accent)) }, lp(22.dp, 22.dp).m(r = 14.dp))
+            val c = a.vbox(); c.addView(a.label(t, 15.5f, Pal.text), lp(MATCH, WRAP)); c.addView(a.label(sub, 12.5f, Pal.sub), lp(MATCH, WRAP).m(t = 2.dp)); addView(c, lp(0, WRAP, 1f))
+            setOnClickListener { on() }
+        }
+        bc.addView(brow("upload", L.t("Guardar copia ahora", "Back up now"), L.t("Escenas, horarios, TVs, barra, favoritos, etiquetas y la conexión con la TV. Va a Documents/Best Files", "Scenes, schedules, TVs, soundbar, favorites, tags and the TV connection. Goes to Documents/Best Files")) {
+            Ops.io.execute { val r = try { Backup.export(a) } catch (e: Exception) { null }; Ops.main.post {
+                if (r == null) a.toast(L.t("No se pudo guardar", "Couldn't save")) else Snack.show(view, L.t("Copia guardada: ", "Backup saved: ") + r.name, L.t("Compartir", "Share")) { Open.share(a, listOf(r)) } } }
+        }, lp(MATCH, WRAP))
+        bc.addView(brow("clouddl", L.t("Recuperar desde una copia", "Restore from a backup"), L.t("Para un teléfono nuevo o si reinstalaste la app", "For a new phone or after reinstalling")) { restorePick() }, lp(MATCH, WRAP))
+        val ar = a.hbox().apply { setPadding(12.dp, 8.dp, 8.dp, 8.dp) }
+        val at = a.vbox()
+        at.addView(a.label(L.t("Copia automática cada semana", "Automatic weekly backup"), 15.5f, Pal.text), lp(MATCH, WRAP))
+        val last = Prefs.sp.getLong("lastBackup", 0L)
+        at.addView(a.label(if (last == 0L) L.t("Todavía no hay copias", "No backups yet") else L.t("Última: ", "Last: ") + fmtDate(last), 12.5f, Pal.sub), lp(MATCH, WRAP).m(t = 2.dp))
+        ar.addView(at, lp(0, WRAP, 1f))
+        ar.addView(Switch(a).apply {
+            isChecked = Prefs.sp.getBoolean("autoBackup", true)
+            thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.accent, if (Pal.dark) 0xFFB0B6C2.toInt() else Color.WHITE))
+            trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.accentSoft or 0x66000000, Pal.line))
+            setOnCheckedChangeListener { _, c -> Prefs.sp.edit().putBoolean("autoBackup", c).apply() }
+        })
+        bc.addView(ar, lp(MATCH, WRAP))
+        col.addView(bc, lp(MATCH, WRAP))
+        col.addView(info(L.t("Para cambiar de teléfono: guarda una copia, pásala al teléfono nuevo (por ejemplo con \"Pasar a otro teléfono\") y tócala en Recuperar. Los archivos de la bóveda no van en la copia.",
+            "To switch phones: save a backup, move it to the new phone (e.g. with \"Send to another phone\") and pick it in Restore. Vault files aren't included.")))
 
         col.addView(head("trash", L.t("Papelera", "Trash")))
         col.addView(info(L.t("Lo que borras va a la papelera y se borra solo después de ${Trash.DAYS} días. Puedes recuperarlo antes.",

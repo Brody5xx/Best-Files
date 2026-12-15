@@ -203,14 +203,15 @@ object MediaTools {
         Dlg(a).title(L.t("Renombrar ${sorted.size}", "Rename ${sorted.size}")).scrollable(form)
             .btn(L.t("Cancelar", "Cancel"), Pal.sub)
             .btn(L.t("Renombrar", "Rename")) {
-                var ok = 0; val old = Ops.filePaths(sorted); val news = ArrayList<File>()
+                var ok = 0; val old = Ops.filePaths(sorted); val news = ArrayList<File>(); val hp = ArrayList<Pair<File, File>>()
                 sorted.forEachIndexed { i, f ->
                     val n = newName(i, f).trim()
                     if (n.isEmpty() || n.contains('/') || n == f.name) return@forEachIndexed
                     val t = File(f.parentFile, n)
                     val dst = if (t.exists()) Ops.unique(f.parentFile!!, n) else t
-                    if (f.renameTo(dst)) { ok++; news.add(dst) }
+                    if (f.renameTo(dst)) { ok++; news.add(dst); hp.add(f to dst); Tags.move(f.absolutePath, dst.absolutePath) }
                 }
+                History.add(History.RENAME, hp)
                 Ops.scan(a, old + news)
                 Snack.show(root, L.t("Renombrados: $ok", "Renamed: $ok"))
                 done()

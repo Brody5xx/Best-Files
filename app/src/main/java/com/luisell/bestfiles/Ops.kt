@@ -130,19 +130,19 @@ object Ops {
     }
 
     /** Copia a una carpeta (si ya existe, le pone (1), (2)...) */
-    fun copy(srcs: List<File>, destDir: File, job: Job): List<File> {
+    fun copy(srcs: List<File>, destDir: File, job: Job, pairs: MutableList<Pair<File, File>>? = null): List<File> {
         job.total = srcs.sumOf { sizeOf(it, job) }
         val out = ArrayList<File>()
         for (s in srcs) {
             if (s.isDirectory && isInside(destDir, s)) throw IOException(L.t("No se puede copiar una carpeta dentro de sí misma", "Can't copy a folder into itself"))
             val d = unique(destDir, s.name)
-            copyTree(s, d, job); out.add(d)
+            copyTree(s, d, job); out.add(d); pairs?.add(s to d)
         }
         return out
     }
 
     /** Mueve: rápido si es la misma memoria; si no, copia y borra */
-    fun move(srcs: List<File>, destDir: File, job: Job): List<File> {
+    fun move(srcs: List<File>, destDir: File, job: Job, pairs: MutableList<Pair<File, File>>? = null): List<File> {
         val out = ArrayList<File>()
         val slow = ArrayList<File>()
         for (s in srcs) {
@@ -151,14 +151,14 @@ object Ops {
             if (s.isDirectory && isInside(destDir, s)) throw IOException(L.t("No se puede mover una carpeta dentro de sí misma", "Can't move a folder into itself"))
             val d = unique(destDir, s.name)
             job.current = s.name
-            if (s.renameTo(d)) out.add(d) else slow.add(s)
+            if (s.renameTo(d)) { out.add(d); pairs?.add(s to d) } else slow.add(s)
         }
         if (slow.isNotEmpty()) {
             job.total = slow.sumOf { sizeOf(it, job) }
             for (s in slow) {
                 val d = unique(destDir, s.name)
                 copyTree(s, d, job)
-                s.deleteRecursively(); out.add(d)
+                s.deleteRecursively(); out.add(d); pairs?.add(s to d)
             }
         }
         return out

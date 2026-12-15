@@ -93,6 +93,7 @@ class GalleryScreen(a: MainActivity, private val album: File? = null) : Screen(a
         bar.addView(a.iconBtn("back") { a.onBackPressed() })
         val tc = a.vbox(); tc.addView(a.label(album?.name ?: L.t("Galería", "Gallery"), 20f, Pal.text, true, 1), lp(MATCH, WRAP)); tc.addView(sub, lp(MATCH, WRAP).m(t = 3.dp))
         bar.addView(tc, lp(0, WRAP, 1f).m(l = 4.dp))
+        bar.addView(a.iconBtn("search") { a.push(PhotoSearchScreen(a)) })
         if (album != null) bar.addView(a.iconBtn("folder") { a.push(FilesScreen(a, Mode.Folder(album))) })
         outer.addView(bar, lp(MATCH, WRAP))
         if (album == null) {
@@ -202,7 +203,7 @@ class GalleryScreen(a: MainActivity, private val album: File? = null) : Screen(a
             .option("folder", L.t("Ir a la carpeta", "Go to folder")) { it.file.parentFile?.let { d -> a.push(FilesScreen(a, Mode.Folder(d))) } }
             .option("trash", L.t("Borrar", "Delete"), Pal.danger) {
                 var old: List<File> = emptyList()
-                Ops.run(a, L.t("Borrando", "Deleting"), { job -> old = listOf(it.file); Trash.put(listOf(it.file), job) }) { Ops.scan(a, old); load(); Snack.show(view, L.t("Movido a la papelera", "Moved to trash")) }
+                Ops.run(a, L.t("Borrando", "Deleting"), { job -> old = listOf(it.file); History.addTrash(Trash.put(listOf(it.file), job), L.t("Galería", "Gallery")) }) { Ops.scan(a, old); load(); Snack.show(view, L.t("Movido a la papelera", "Moved to trash")) }
             }.show()
     }
 

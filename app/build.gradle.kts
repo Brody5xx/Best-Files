@@ -103,6 +103,7 @@ dependencies {
     implementation("androidx.media3:media3-common:1.4.1")
     // Leer el texto de fotos y PDF para la IA (letras normales y chino, sin internet)
     implementation("com.google.android.gms:play-services-mlkit-text-recognition-chinese:16.0.1")
+    implementation("com.google.android.gms:play-services-mlkit-image-labeling:16.0.8")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.13")
 }

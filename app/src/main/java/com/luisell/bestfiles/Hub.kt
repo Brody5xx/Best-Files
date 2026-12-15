@@ -21,6 +21,7 @@ interface VolumeKeys
 
 // =================== BARRA DE SONIDO ===================
 class SoundbarScreen(a: MainActivity) : Screen(a), VolumeKeys {
+    private val night = Night.enter(a)
     override val view = FrameLayout(a)
     private val volT = a.label("--", 44f, Pal.text, true).apply { gravity = Gravity.CENTER }
 
@@ -112,6 +113,7 @@ class SoundbarScreen(a: MainActivity) : Screen(a), VolumeKeys {
     }
 
     override fun back(): Boolean { view.removeCallbacks(rv); return false }
+    override fun closed() { view.removeCallbacks(rv); Night.exit(a, night) }
 
     companion object {
         fun find(a: MainActivity, onLinked: () -> Unit) {
@@ -193,14 +195,25 @@ object Scenes {
     fun run(a: android.content.Context, s: Scene, status: (String) -> Unit) = Thread { runSync(a, s) { m -> Ops.main.post { status(m) } } }.also { it.start() }
 
     /** Igual que run, pero espera a que termine (para los horarios en segundo plano) */
-    fun runSync(a: android.content.Context, s: Scene, say: (String) -> Unit) {
+    /** Hace la escena y devuelve la lista de cosas que fallaron (vacía si todo salió bien) */
+    fun runSync(a: android.content.Context, s: Scene, say: (String) -> Unit): List<String> {
+        val bad = ArrayList<String>()
+        val noTv = L.t("La TV Samsung no respondió", "The Samsung TV didn't respond")
+        val noBar = L.t("La barra de sonido no respondió", "The soundbar didn't respond")
+        val noBox = L.t("No pude conectar con el aparato Android", "Couldn't connect to the Android device")
         if (s.off) {
             say(L.t("Apagando todo...", "Turning everything off..."))
-            ensureAdb(a, 1)
+            ensureAdb(a, 2)
             if (Adb.connected) try { Adb.sh("input keyevent 223") } catch (_: Exception) {}
+            else if (Adb.lastDevice != null || Adb.saved().isNotEmpty()) bad += noBox
             if (Soundbar.linked) Soundbar.power(false)
             Samsung.tv?.let { t -> if (Samsung.powerState(t.host) == "on") Samsung.key("KEY_POWER") }
-            Thread.sleep(3000); say(L.t("Listo. Todo apagado.", "Done. Everything is off.")); return
+            Thread.sleep(3000)
+            // ¿de verdad se apagaron?
+            if (Soundbar.linked && Soundbar.status()?.power != false) bad += L.t("La barra de sonido no se apagó", "The soundbar didn't turn off")
+            Samsung.tv?.let { t -> var on = true; for (i in 0 until 6) { if (Samsung.powerState(t.host) != "on") { on = false; break }; Thread.sleep(1000) }; if (on) bad += L.t("La TV Samsung no se apagó", "The Samsung TV didn't turn off") }
+            say(if (bad.isEmpty()) L.t("Listo. Todo apagado.", "Done. Everything is off.") else L.t("Terminé, pero: ", "Done, but: ") + bad.joinToString("; "))
+            return bad
         }
         // 1) TV Samsung
         val t = Samsung.tv
@@ -210,25 +223,33 @@ object Scenes {
                 Samsung.power { }
                 var ok = false
                 for (i in 0 until 20) { Thread.sleep(1000); if (Samsung.powerState(t.host) == "on") { ok = true; break } }
-                if (!ok) say(L.t("La TV no prendió (revisa \"Encender con móvil\" en la TV)", "The TV didn't turn on (check \"Power on with mobile\" on the TV)"))
+                if (!ok) { bad += L.t("La TV Samsung no prendió (revisa \"Encender con móvil\" en la TV)", "The Samsung TV didn't turn on (check \"Power on with mobile\" on the TV)"); say(bad.last()) }
                 Thread.sleep(2500)
             }
             Samsung.connect()
         }
-        if (s.tvHdmi in 1..4 && t != null) { say(L.t("Cambiando a HDMI ", "Switching to HDMI ") + s.tvHdmi); Samsung.key("KEY_HDMI${s.tvHdmi}"); Thread.sleep(1500) }
+        if (s.tvHdmi in 1..4 && t != null) {
+            say(L.t("Cambiando a HDMI ", "Switching to HDMI ") + s.tvHdmi); Samsung.key("KEY_HDMI${s.tvHdmi}"); Thread.sleep(1500)
+            if (Samsung.state != 3 && bad.none { it.startsWith(noTv.take(12)) }) { Thread.sleep(2500); if (Samsung.state != 3) bad += noTv }
+        }
         // 2) barra de sonido
         if (s.barOn && Soundbar.linked) { say(L.t("Prendiendo la barra...", "Turning the soundbar on...")); Soundbar.power(true); Thread.sleep(1500) }
         if (s.barIn.isNotEmpty() && Soundbar.linked) { Soundbar.input(s.barIn); Thread.sleep(800) }
         if (s.barVol >= 0 && Soundbar.linked) Soundbar.setVolume(s.barVol)
+        if ((s.barOn || s.barIn.isNotEmpty() || s.barVol >= 0) && Soundbar.linked) {
+            val st = Soundbar.status()
+            if (st?.power == null) bad += noBar else if (s.barOn && st.power == false) bad += L.t("La barra de sonido no prendió", "The soundbar didn't turn on")
+        }
         // 3) app en el aparato Android
         if (s.appPkg.isNotEmpty()) {
             say(L.t("Abriendo ", "Opening ") + s.appName + "...")
             ensureAdb(a, 6)
             if (Adb.connected) { try { Adb.sh("input keyevent 224") } catch (_: Exception) {}; Thread.sleep(600); TvExtra.open(s.appPkg, s.appComp) }
-            else say(L.t("No pude conectar con el aparato Android", "Couldn't connect to the Android device"))
+            else { bad += noBox; say(noBox) }
         }
         Thread.sleep(1200)
-        say(L.t("Listo: ", "Done: ") + s.name)
+        say(if (bad.isEmpty()) L.t("Listo: ", "Done: ") + s.name else L.t("Terminé, pero: ", "Done, but: ") + bad.joinToString("; "))
+        return bad
     }
 
     /** Se conecta al aparato Android guardado si no está conectado */

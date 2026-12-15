@@ -46,11 +46,15 @@ class CapturasV14Test {
         val r = Storage.root.apply { mkdirs() }
         val act = Robolectric.buildActivity(MainActivity::class.java).setup().visible().get()
         idle()
+        Prefs.sp.edit().putString("sam_host", "127.0.0.9").putString("bar_host", "127.0.0.9").apply()
         val screens = listOf<() -> Screen>(
             { FilesScreen(act, Mode.Folder(r)) }, { FilesScreen(act, Mode.TrashBin) }, { SettingsScreen(act) }, { GuideScreen(act) },
             { TvScreen(act) }, { RemoteCtlScreen(act) }, { NetScreen(act) }, { RemoteScreen(act) }, { ShareScreen(act, null) },
             { GalleryScreen(act) }, { MusicScreen(act) }, { AppsScreen(act) }, { CleanerScreen(act) }, { TabsScreen(act, r) },
             { AnalyzerScreen(act, r) }, { AiScreen(act, File("/tmp/arc/doc.docx")) }, { FilesScreen(act, Mode.Items("Tags", Tags.items())) },
+            { TimersScreen(act) }, { HistoryScreen(act) }, { SorterScreen(act) }, { PhotoSearchScreen(act, "perro") }, { TempScreen(act) }, { BigVideosScreen(act) }, { FilesScreen(act, Mode.Finder(Find.SIMILAR)) }, { FilesScreen(act, Mode.Finder(Find.DUPES)) },
+            { FilesScreen(act, Mode.Search) }, { FilesScreen(act, Mode.Category(Cat.IMAGES)) }, { FilesScreen(act, Mode.Category(Cat.APPS)) }, { FilesScreen(act, Mode.Category(Cat.DOCS)) },
+            { SamsungScreen(act) }, { SoundbarScreen(act) }, { MirrorScreen(act) }, { TvAppsScreen(act) }, { DualScreen(act, r, r) }, { GalleryScreen(act) }, { HomeScreen(act) }, { NowPlayingScreen(act) }, { ZipScreen(act, File("/tmp/arc/libro.epub")) },
         )
         val fails = ArrayList<String>()
         for (mk in screens) {

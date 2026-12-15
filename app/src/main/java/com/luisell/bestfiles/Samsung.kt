@@ -195,6 +195,7 @@ object Samsung {
 
 // =================== PANTALLA DEL CONTROL SAMSUNG ===================
 class SamsungScreen(a: MainActivity) : Screen(a), VolumeKeys {
+    private val night = Night.enter(a)
     override val view = FrameLayout(a)
     private val status = a.label("", 13f, Pal.sub, lines = 2)
     private val appsRow = a.hbox()
@@ -319,6 +320,7 @@ class SamsungScreen(a: MainActivity) : Screen(a), VolumeKeys {
     }
 
     override fun back(): Boolean { Samsung.listeners.remove(listener); a.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); return false }
+    override fun closed() { Samsung.listeners.remove(listener); Night.exit(a, night) }
 
     companion object {
         /** Busca la TV Samsung y la guarda */

@@ -728,10 +728,12 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
     fun transfer(src: List<File>, d: File, cut: Boolean) {
         var result: List<File> = emptyList()
         var old: List<File> = emptyList()
+        val pairs = ArrayList<Pair<File, File>>()
         Ops.run(a, if (cut) L.t("Moviendo", "Moving") else L.t("Copiando", "Copying"), { job ->
             if (cut) old = Ops.filePaths(src)
-            result = if (cut) Ops.move(src, d, job) else Ops.copy(src, d, job)
+            result = if (cut) Ops.move(src, d, job, pairs) else Ops.copy(src, d, job, pairs)
         }) { err ->
+            History.add(if (cut) History.MOVE else History.COPY, pairs.filter { it.first.absolutePath != it.second.absolutePath })
             if (a.clip === src) a.clip = null
             if (old.isNotEmpty()) Ops.scan(ctx, old)
             Ops.scan(ctx, result)
@@ -773,6 +775,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             val old = Ops.filePaths(listOf(it.file))
             if (it.file.renameTo(nf)) {
                 Tags.move(it.file.absolutePath, nf.absolutePath)
+                History.add(History.RENAME, listOf(it.file to nf))
                 Ops.scan(ctx, old); Ops.scan(ctx, listOf(nf))
                 exitSelection(); refresh()
             } else ctx.toast(L.t("No se pudo renombrar", "Couldn't rename"))
@@ -799,6 +802,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             if (forever) Ops.deleteForever(f, job) else entries = Trash.put(f, job)
         }) { err ->
             Ops.scan(ctx, old)
+            History.addTrash(entries)
             exitSelection(); removeLocal(f); refresh()
             if (err != null && err !is Cancelled) { Snack.show(view, L.t("Error: ", "Error: ") + (err.message ?: "")); return@run }
             if (forever) Snack.show(view, L.t("Borrado para siempre", "Deleted forever"))

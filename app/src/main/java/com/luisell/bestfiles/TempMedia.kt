@@ -115,7 +115,7 @@ object TempMedia {
         save(rest.filter { File(it.path).exists() })
         val files = due.map { File(it.path) }.filter { it.exists() }
         if (files.isNotEmpty()) {
-            try { if (toTrash) Trash.put(files, Job()) else files.forEach { it.delete() } } catch (_: Exception) {}
+            try { if (toTrash) History.addTrash(Trash.put(files, Job()), L.t("Temporales vencidos", "Expired temporary files")) else files.forEach { it.delete() } } catch (_: Exception) {}
             Ops.scan(c, files)
         }
         schedule(c)
@@ -139,7 +139,7 @@ object TempMedia {
     fun canOverlay(c: Context) = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(c)
 
     fun start(c: Context) {
-        if (!enabled) return
+        if (!enabled && !Sorter.on) return
         val i = Intent(c, MediaWatchService::class.java)
         try { if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i) } catch (_: Exception) {}
     }
@@ -155,7 +155,7 @@ object TempMedia {
 /** Alarmas (vencimientos) y encender la vigilancia al prender el teléfono */
 class TempReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
-        Prefs.init(c.applicationContext); L.update()
+        Prefs.init(c.applicationContext); L.update(); History.init(c.applicationContext)
         when (i.action) {
             "expire" -> { val p = goAsync(); Thread { try { TempMedia.expire(c) } finally { p.finish() } }.start() }
             Intent.ACTION_BOOT_COMPLETED, "android.intent.action.MY_PACKAGE_REPLACED" -> { TempMedia.schedule(c); TempMedia.start(c) }
@@ -173,19 +173,27 @@ class MediaWatchService : Service() {
     private var panel: View? = null
     private val queue = ArrayDeque<Pair<File, TempMedia.Type>>()
     private val observer = object : ContentObserver(h) { override fun onChange(selfChange: Boolean) { h.removeCallbacks(check); h.postDelayed(check, 900) } }
-    private val check = Runnable { Thread { scan() }.start() }
+    private val check = Runnable { Thread { if (TempMedia.enabled) scan() }.start() }
+    // descargas: se espera un poco a que el archivo termine de bajar
+    private val sortCheck = Runnable { Thread { try { Sorter.auto(this) } catch (_: Exception) {} }.start() }
+    private val filesObserver = object : ContentObserver(h) { override fun onChange(selfChange: Boolean) { h.removeCallbacks(sortCheck); h.postDelayed(sortCheck, 5000) } }
+    @Suppress("DEPRECATION")
+    private val dlWatcher by lazy { object : android.os.FileObserver(Sorter.downloads.absolutePath, CLOSE_WRITE or MOVED_TO) { override fun onEvent(event: Int, path: String?) { h.removeCallbacks(sortCheck); h.postDelayed(sortCheck, 5000) } } }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-        Prefs.init(applicationContext); L.update(); Pal.update(this)
+        Prefs.init(applicationContext); L.update(); Pal.update(this); History.init(applicationContext)
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("watch", L.t("Archivos temporales", "Temporary files"), NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).putExtra("temp", true).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "watch") else @Suppress("DEPRECATION") Notification.Builder(this))
-            .setSmallIcon(R.drawable.ic_note).setContentTitle(L.t("Atento a capturas, fotos y videos", "Watching screenshots, photos and videos"))
-            .setContentText(L.t("Te pregunta cuánto tiempo guardarlos", "Asks how long to keep them")).setContentIntent(open).setOngoing(true).build()
+            .setSmallIcon(R.drawable.ic_note).setContentTitle(when {
+                TempMedia.enabled && Sorter.on -> L.t("Atento a capturas, fotos y descargas", "Watching screenshots, photos and downloads")
+                Sorter.on -> L.t("Ordenando tus descargas", "Sorting your downloads")
+                else -> L.t("Atento a capturas, fotos y videos", "Watching screenshots, photos and videos") })
+            .setContentText(if (TempMedia.enabled) L.t("Te pregunta cuánto tiempo guardarlos", "Asks how long to keep them") else L.t("Cada descarga va a su carpeta", "Each download goes to its folder")).setContentIntent(open).setOngoing(true).build()
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(7801, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(7801, n)
@@ -193,12 +201,18 @@ class MediaWatchService : Service() {
         since = System.currentTimeMillis() / 1000 - 5
         contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
         contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
+        if (Sorter.on) {
+            contentResolver.registerContentObserver(MediaStore.Files.getContentUri("external"), true, filesObserver)
+            try { dlWatcher.startWatching() } catch (_: Exception) {}
+            h.postDelayed(sortCheck, 3000)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
-        try { contentResolver.unregisterContentObserver(observer) } catch (_: Exception) {}
+        try { contentResolver.unregisterContentObserver(observer); contentResolver.unregisterContentObserver(filesObserver) } catch (_: Exception) {}
+        try { dlWatcher.stopWatching() } catch (_: Exception) {}
         hidePanel()
         super.onDestroy()
     }
@@ -356,7 +370,7 @@ class TempScreen(a: MainActivity) : Screen(a) {
         main.addView(mt, lp(0, WRAP, 1f))
         main.addView(sw(TempMedia.enabled) { on ->
             TempMedia.enabled = on
-            if (on) { askPerms(); TempMedia.start(a) } else TempMedia.stop(a)
+            if (on) { askPerms(); TempMedia.stop(a); TempMedia.start(a) } else { TempMedia.stop(a); TempMedia.start(a) }
             paintPerms()
         })
         col.addView(main, lp(MATCH, WRAP).m(t = 4.dp))

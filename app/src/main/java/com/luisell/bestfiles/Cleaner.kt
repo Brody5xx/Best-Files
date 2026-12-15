@@ -243,7 +243,7 @@ class CleanerScreen(a: MainActivity) : Screen(a) {
                     for (g in sel) {
                         if (g.id == "trash") { Trash.remove(Trash.load(), job); continue }
                         val ex = g.items.filter { it.exists() }
-                        if (g.forever) Ops.deleteForever(ex, job) else Trash.put(ex, job)
+                        if (g.forever) Ops.deleteForever(ex, job) else History.addTrash(Trash.put(ex, job), L.t("Limpiador", "Cleaner"))
                     }
                 }) { err ->
                     Ops.scan(a, old)

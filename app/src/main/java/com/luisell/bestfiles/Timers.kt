@@ -171,8 +171,23 @@ class SceneService : Service() {
             }
         }
         fun runScene(c: Context, name: String, say: (String) -> Unit) {
-            val s = if (name == Timers.OFF) Scenes.offAll else Scenes.all().firstOrNull { it.name == name } ?: return
-            Scenes.runSync(c, s, say)
+            val s = if (name == Timers.OFF) Scenes.offAll else Scenes.all().firstOrNull { it.name == name }
+            if (s == null) { problem(c, name, listOf(L.t("La escena \"$name\" ya no existe. Revisa el horario.", "The scene \"$name\" no longer exists. Check the schedule."))); return }
+            val bad = Scenes.runSync(c, s, say)
+            if (bad.isNotEmpty()) problem(c, s.name, bad)
+        }
+
+        /** Aviso cuando algo de un horario o temporizador no funcionó */
+        fun problem(c: Context, scene: String, bad: List<String>) {
+            val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("fallos", L.t("Avisos de fallos", "Failure alerts"), NotificationManager.IMPORTANCE_HIGH))
+            val open = PendingIntent.getActivity(c, 3, Intent(c, MainActivity::class.java).putExtra("tvremote", true).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
+            val text = bad.joinToString("\n") { "• $it" } + "\n" + L.t("Revisa que esté enchufado y en el mismo Wi-Fi que el teléfono.", "Check it's plugged in and on the same Wi-Fi as the phone.")
+            val n = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(c, "fallos") else @Suppress("DEPRECATION") Notification.Builder(c))
+                .setSmallIcon(R.drawable.ic_tv).setContentTitle(L.t("Algo no funcionó: ", "Something didn't work: ") + (if (scene == Timers.OFF) Scenes.offAll.name else scene) + " ($time)")
+                .setContentText(bad.first()).setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build()
+            try { nm.notify(7703 + (scene.hashCode() and 0xFF), n) } catch (_: Exception) {}
         }
     }
     override fun onBind(intent: Intent?): IBinder? = null
