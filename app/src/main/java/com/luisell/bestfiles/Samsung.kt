@@ -227,8 +227,10 @@ class SamsungScreen(a: MainActivity) : Screen(a), VolumeKeys {
         outer.addView(ScrollView(a).apply { addView(col) }, lp(MATCH, 0, 1f))
         view.addView(outer, FrameLayout.LayoutParams(MATCH, MATCH))
 
+        // cambiar de control
+        Remotes.bar(a, Remotes.SAM) { view }?.let { col.addView(it, lp(MATCH, WRAP).m(t = 2.dp, b = 12.dp)) }
         // escenas
-        col.addView(Scenes.row(a) { view }, lp(MATCH, WRAP).m(b = 12.dp))
+        col.addView(Scenes.row(a, { view }), lp(MATCH, WRAP).m(b = 12.dp))
         // apps de la TV
         col.addView(HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(appsRow) }, lp(MATCH, WRAP).m(b = 14.dp))
 

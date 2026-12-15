@@ -50,6 +50,7 @@ class SoundbarScreen(a: MainActivity) : Screen(a), VolumeKeys {
         for ((ic, act) in listOf<Pair<String, () -> Unit>>("voldown" to { Soundbar.volDown(::err); bump(-1) }, "mute" to { Soundbar.mute(::err) }, "volup" to { Soundbar.volUp(::err); bump(1) }))
             vr.addView(round(ic, 0x33FFFFFF, Color.WHITE, 60, act, repeat = ic != "mute"), lp(60.dp, 60.dp).m(l = 12.dp, r = 12.dp))
         card.addView(vr, lp(MATCH, WRAP).m(t = 10.dp))
+        Remotes.bar(a, Remotes.BAR) { view }?.let { col.addView(it, lp(MATCH, WRAP).m(t = 2.dp, b = 12.dp)) }
         col.addView(card, lp(MATCH, WRAP))
 
         // bajos
@@ -261,7 +262,7 @@ object Scenes {
     }
 
     /** Fila de botones de escenas (para los controles) */
-    fun row(a: MainActivity, root: () -> ViewGroup): View {
+    fun row(a: MainActivity, root: () -> ViewGroup, extra: List<Pair<String, () -> Unit>> = emptyList()): View {
         val row = a.hbox().apply { setPadding(0, 2.dp, 0, 2.dp) }
         fun fill() {
             row.removeAllViews()
@@ -278,6 +279,12 @@ object Scenes {
                 }
                 row.addView(c, lp(WRAP, WRAP).m(r = 8.dp))
             }
+            for ((t, go) in extra) row.addView(a.hbox().apply {
+                gravity = Gravity.CENTER_VERTICAL; setPadding(12.dp, 10.dp, 16.dp, 10.dp); background = ripple(round(Pal.card, 16f), 16f); elevation = 1f.dp
+                addView(ImageView(a).apply { setImageDrawable(Ic("search", Pal.accent, 2f)) }, lp(17.dp, 17.dp).m(r = 7.dp))
+                addView(a.label(t, 13.5f, Pal.text, true, 1))
+                setOnClickListener { it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); go() }; press(0.94f)
+            }, lp(WRAP, WRAP).m(r = 8.dp))
             row.addView(a.label(L.t("+ Escena", "+ Scene"), 13.5f, Pal.accent, true).apply {
                 gravity = Gravity.CENTER; setPadding(16.dp, 10.dp, 16.dp, 10.dp); background = ripple(round(Pal.accentSoft, 16f), 16f)
                 setOnClickListener { edit(a, null) { fill() } }; press(0.94f)
@@ -413,5 +420,59 @@ object Voice {
         val sam = Samsung.apps.maxByOrNull { score(it.name) }
         if (sam != null && score(sam.name) > 0) { Samsung.openApp(sam.id); Ops.main.post { say(L.t("Abriendo ", "Opening ") + sam.name) }; return@execute }
         Ops.main.post { say(L.t("No encontré la app \"", "Couldn't find the app \"") + want + "\"") }
+    }
+}
+
+// =================== CAMBIAR ENTRE CONTROLES ===================
+/** Fila arriba de cada control para saltar al control de otro aparato (TV Android, Samsung, barra) */
+object Remotes {
+    const val BOX = "box"; const val SAM = "sam"; const val BAR = "bar"
+
+    fun available(): List<String> = listOfNotNull(if (Adb.connected || Adb.lastDevice != null || Adb.saved().isNotEmpty()) BOX else null, if (Samsung.linked) SAM else null, if (Soundbar.linked) BAR else null)
+
+    private fun name(k: String) = when (k) {
+        BOX -> (Adb.device ?: Adb.lastDevice ?: Adb.saved().firstOrNull())?.name ?: L.t("TV Android", "Android TV")
+        SAM -> Samsung.tv?.name ?: "Samsung"
+        else -> L.t("Barra de sonido", "Soundbar")
+    }
+    private fun icon(k: String) = if (k == BAR) "audio" else "tv"
+    private fun isScreen(s: Screen?, k: String) = when (k) { BOX -> s is RemoteCtlScreen; SAM -> s is SamsungScreen; else -> s is SoundbarScreen }
+
+    /** Cambia de control sin volver atrás */
+    fun go(a: MainActivity, k: String, root: android.view.ViewGroup) {
+        val below = a.stack.getOrNull(a.stack.size - 2)
+        fun open(make: () -> Screen) { if (isScreen(below, k)) a.pop() else { a.pop(); a.push(make(), true) } }
+        when (k) {
+            SAM -> open { SamsungScreen(a) }
+            BAR -> open { SoundbarScreen(a) }
+            else -> if (Adb.connected) open { RemoteCtlScreen(a) } else {
+                val p = ProgressDlg(a, L.t("Conectando con ", "Connecting to ") + name(BOX)) {}.also { it.show() }
+                Ops.io.execute {
+                    Scenes.ensureAdb(a, 2)
+                    Ops.main.post { p.dismiss(); if (Adb.connected) open { RemoteCtlScreen(a) } else Snack.show(root, L.t("No pude conectar con ", "Couldn't connect to ") + name(BOX) + L.t(". ¿Está prendida?", ". Is it on?")) }
+                }
+            }
+        }
+    }
+
+    /** La fila con los controles; current = el de esta pantalla */
+    fun bar(a: MainActivity, current: String, root: () -> android.view.ViewGroup): View? {
+        val list = available()
+        if (list.size < 2) return null
+        val row = a.hbox().apply { setPadding(0, 2.dp, 0, 2.dp) }
+        for (k in list) {
+            val on = k == current
+            val chip = a.hbox().apply {
+                gravity = Gravity.CENTER_VERTICAL; setPadding(12.dp, 8.dp, 14.dp, 8.dp)
+                background = ripple(round(if (on) Pal.accent else Pal.card, 18f), 18f)
+                if (!on) elevation = 1f.dp
+                addView(ImageView(a).apply { setImageDrawable(Ic(icon(k), if (on) Color.WHITE else Pal.accent, 2f)) }, lp(18.dp, 18.dp).m(r = 8.dp))
+                addView(a.label(name(k), 13.5f, if (on) Color.WHITE else Pal.text, true, 1).apply { maxWidth = 170.dp })
+                if (!on) setOnClickListener { it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); go(a, k, root()) }
+                press(0.95f)
+            }
+            row.addView(chip, lp(WRAP, WRAP).m(r = 8.dp))
+        }
+        return HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(row) }
     }
 }

@@ -643,8 +643,9 @@ class RemoteCtlScreen(a: MainActivity) : Screen(a), VolumeKeys {
         r1.addView(btn("home", 3).apply { (layoutParams as LinearLayout.LayoutParams).setMargins(10.dp, 0, 10.dp, 0) })
         r1.addView(btn("list", 82).apply { (layoutParams as LinearLayout.LayoutParams).setMargins(10.dp, 0, 10.dp, 0) })
         r1.addView(btn("settings", 176).apply { (layoutParams as LinearLayout.LayoutParams).setMargins(10.dp, 0, 10.dp, 0) })
+        Remotes.bar(a, Remotes.BOX) { view }?.let { col.addView(it, lp(MATCH, WRAP).m(t = 2.dp, b = 12.dp)) }
         col.addView(TvExtra.launcherRow(a), lp(MATCH, WRAP).m(t = 4.dp, b = 14.dp))
-        col.addView(Scenes.row(a) { view }, lp(MATCH, WRAP).m(b = 12.dp))
+        col.addView(Scenes.row(a, { view }, listOf(L.t("Buscar mi control", "Find my remote") to { FindRemote.start(a, view) })), lp(MATCH, WRAP).m(b = 12.dp))
         status = StatusPanel(a) { view }
         col.addView(status, lp(MATCH, WRAP).m(b = 14.dp))
         col.addView(r1, lp(MATCH, WRAP).m(t = 10.dp))
