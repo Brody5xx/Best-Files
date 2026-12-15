@@ -370,6 +370,7 @@ object Voice {
         Scenes.all().firstOrNull { s -> results.any { norm(it).contains(norm(s.name)) } }?.let { s -> Scenes.run(a, s) { ok(it) }; return }
         when {
             has(t, "apaga todo", "apagar todo", "turn off everything", "turn everything off", "turn off all") -> Scenes.run(a, Scenes.offAll) { ok(it) }
+            (has(t, "control", "remote", "mando") && has(t, "donde", "busca", "buscar", "encuentra", "suena", "suene", "find", "where", "lost", "perdi")) -> FindRemote.start(a, root())
             has(t, "sube", "subir", "subele", "mas volumen", "volume up", "louder", "turn up") -> { repeat((n ?: 3).coerceIn(1, 20)) { Vol.up(); Thread.sleep(0) }; ok(L.t("Subiendo el volumen", "Volume up")) }
             has(t, "baja", "bajar", "bajale", "menos volumen", "volume down", "quieter", "turn down") -> { repeat((n ?: 3).coerceIn(1, 20)) { Vol.down() }; ok(L.t("Bajando el volumen", "Volume down")) }
             has(t, "silencio", "silencia", "mute", "quita el sonido", "unmute") -> { Vol.mute(); ok(L.t("Silencio", "Mute")) }

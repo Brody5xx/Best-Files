@@ -477,6 +477,7 @@ class TvScreen(a: MainActivity) : Screen(a) {
         col.addView(section(L.t("¿Qué quieres hacer?", "What do you want to do?")))
         val items = listOf(
             Triple("remote", L.t("Control remoto", "Remote"), L.t("Flechas, OK, volumen, teclado", "Arrows, OK, volume, keyboard")) to { a.push(RemoteCtlScreen(a)) },
+            Triple("search", L.t("¿Dónde está el control?", "Where's the remote?"), L.t("Hacer sonar el control de la TV", "Make the TV remote ring")) to { FindRemote.start(a, view) },
             Triple("download", L.t("Instalar APK", "Install APK"), L.t("APK, APKS y XAPK", "APK, APKS and XAPK")) to { pickAndInstall() },
             Triple("folder", L.t("Archivos de la TV", "TV files"), L.t("Ver, sacar y borrar", "Browse, extract, delete")) to { a.push(RemoteBrowser(a, Conn("tv", "adb", Adb.device?.name ?: "TV", Adb.device?.host ?: "", 0, "", "", "/sdcard/", ""))) },
             Triple("apps", L.t("Apps de la TV", "TV apps"), L.t("Desinstalar, borrar datos...", "Uninstall, clear data...")) to { a.push(TvAppsScreen(a)) },
