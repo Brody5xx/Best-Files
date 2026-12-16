@@ -139,7 +139,7 @@ class ViewerActivity : Activity() {
             Kind.VIDEO -> videoView()
             Kind.AUDIO -> audioView()
             Kind.PDF -> pdfView()
-            Kind.DOC, Kind.BOOK -> DocView.build(this, file) { t -> titleT.text = t }
+            Kind.DOC, Kind.BOOK -> ZoomFrame(this).apply { addView(DocView.build(this@ViewerActivity, file) { t -> titleT.text = t }, FrameLayout.LayoutParams(MATCH, MATCH)) }
             else -> textView()
         }
         root.addView(v, 0, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -302,6 +302,7 @@ class ViewerActivity : Activity() {
         }
         val n = r.pageCount
         val w = resources.displayMetrics.widthPixels - 16.dp
+        var q = 1f   // calidad: con zoom se dibuja la página más grande para que se vea nítida
         val cache = object : LruCache<Int, Bitmap>((Runtime.getRuntime().maxMemory() / 1024 / 5).toInt()) { override fun sizeOf(k: Int, v: Bitmap) = v.byteCount / 1024 }
         val ratios = FloatArray(n)
         synchronized(r) { for (i in 0 until n) r.openPage(i).use { ratios[i] = it.height.toFloat() / it.width } }
@@ -321,17 +322,23 @@ class ViewerActivity : Activity() {
                 iv.tag = i
                 val c = cache.get(i)
                 if (c != null) { iv.setImageBitmap(c); return }
-                iv.setImageDrawable(null)
+                if (iv.drawable == null || iv.getTag(R.id.page) != i) iv.setImageDrawable(null)
+                iv.setTag(R.id.page, i)
+                val qq = q
                 pdfExec.execute {
                     val bm = try {
                         synchronized(r) {
                             r.openPage(i).use { pg ->
-                                val b = Bitmap.createBitmap(w, (w * ratios[i]).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                                // con zoom, más pixeles (pero sin pasar de ~16 millones por página)
+                                var bw = (w * qq).toInt(); var bh = (w * qq * ratios[i]).toInt().coerceAtLeast(1)
+                                val maxPx = 16_000_000f
+                                if (bw.toFloat() * bh > maxPx) { val k = Math.sqrt((maxPx / (bw.toFloat() * bh)).toDouble()).toFloat(); bw = (bw * k).toInt(); bh = (bh * k).toInt().coerceAtLeast(1) }
+                                val b = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
                                 b.eraseColor(Color.WHITE); pg.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY); b
                             }
                         }
                     } catch (_: Exception) { null }
-                    if (bm != null) { cache.put(i, bm); iv.post { if (iv.tag == i) { iv.setImageBitmap(bm); iv.alpha = 0f; iv.animate().alpha(1f).setDuration(150).start() } } }
+                    if (bm != null) { if (qq == q) cache.put(i, bm); iv.post { if (iv.tag == i && qq == q) { val had = iv.drawable != null; iv.setImageBitmap(bm); if (!had) { iv.alpha = 0f; iv.animate().alpha(1f).setDuration(150).start() } } } }
                 }
             }
         }
@@ -341,7 +348,13 @@ class ViewerActivity : Activity() {
                 if (p >= 0) pageT.text = "${p + 1} / $n"
             }
         })
-        box.addView(rv, FrameLayout.LayoutParams(MATCH, MATCH))
+        val zoom = ZoomFrame(this)
+        zoom.addView(rv, FrameLayout.LayoutParams(MATCH, MATCH))
+        zoom.onSettled = { sc ->
+            val nq = when { sc >= 3.2f -> 4f; sc >= 2.2f -> 3f; sc >= 1.3f -> 2f; else -> 1f }
+            if (nq != q) { q = nq; cache.evictAll(); rv.adapter?.notifyDataSetChanged() }
+        }
+        box.addView(zoom, FrameLayout.LayoutParams(MATCH, MATCH))
         box.addView(pageT, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 18.dp })
         return box
     }
