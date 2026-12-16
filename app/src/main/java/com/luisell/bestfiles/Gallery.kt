@@ -104,6 +104,19 @@ class GalleryScreen(a: MainActivity, private val album: File? = null) : Screen(a
             chips.addView(chip(L.t("Fotos", "Photos"), false), lp(WRAP, WRAP).m(r = 8.dp))
             chips.addView(chip(L.t("Álbumes", "Albums"), true), lp(WRAP, WRAP))
             outer.addView(chips, lp(MATCH, WRAP))
+        }
+        run {
+            // buscar por nombre de foto o de álbum (la lupa de arriba busca por lo que hay dentro de la foto)
+            val sb = a.hbox().apply { background = round(Pal.card, 18f); setPadding(14.dp, 0, 6.dp, 0); gravity = Gravity.CENTER_VERTICAL }
+            sb.addView(ImageView(a).apply { setImageDrawable(Ic("search", Pal.sub)) }, lp(18.dp, 18.dp))
+            val et = a.inputField("", L.t("Buscar por nombre o álbum", "Search by name or album")).apply { background = null; setPadding(10.dp, 11.dp, 6.dp, 11.dp); textSize = 15f; typeface = android.graphics.Typeface.DEFAULT }
+            et.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) { query = s?.toString() ?: ""; build() }
+            })
+            sb.addView(et, lp(0, WRAP, 1f))
+            outer.addView(sb, lp(MATCH, WRAP).m(l = 14.dp, r = 14.dp, b = 8.dp))
             paintChips()
         }
         val box = FrameLayout(a)
@@ -182,8 +195,12 @@ class GalleryScreen(a: MainActivity, private val album: File? = null) : Screen(a
         }
     }
 
+    private var query = ""
+    private fun nrm(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
     private fun build() {
         rows.clear()
+        val w = nrm(query).split(' ').filter { it.isNotBlank() }
+        val photos = if (w.isEmpty()) photos else photos.filter { p -> val t = nrm(p.name + " " + (p.file.parentFile?.name ?: "")); w.all { t.contains(it) } }
         if (showAlbums) {
             photos.groupBy { it.file.parentFile }.entries.filter { it.key != null }.sortedByDescending { it.value.first().modified }
                 .forEach { (d, l) -> rows.add(Row.Album(d!!, l.first(), l.size)) }

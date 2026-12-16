@@ -110,7 +110,7 @@ object Crypt {
 
 /** Carpetas favoritas (sin límite) */
 object Favs {
-    fun list(): List<File> = (Prefs.sp.getString("favs", "") ?: "").split('\n').filter { it.isNotBlank() }.map { File(it) }.filter { it.isDirectory }
+    fun list(): List<File> = (Prefs.sp.getString("favs", "") ?: "").split('\n').filter { it.isNotBlank() }.map { File(it) }.filter { it.exists() }
     fun has(f: File) = list().any { it.absolutePath == f.absolutePath }
     fun add(f: File) { if (!has(f)) save(list() + f) }
     fun remove(f: File) = save(list().filter { it.absolutePath != f.absolutePath })

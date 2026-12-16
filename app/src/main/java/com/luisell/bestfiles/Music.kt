@@ -279,6 +279,17 @@ class MusicScreen(a: MainActivity, private val title: String? = null, private va
             outer.addView(android.widget.HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(chips) }, lp(MATCH, WRAP))
             paintChips()
         }
+        // buscar canción, artista o álbum
+        val sb = a.hbox().apply { background = round(Pal.card, 18f); setPadding(14.dp, 0, 6.dp, 0); gravity = Gravity.CENTER_VERTICAL }
+        sb.addView(ImageView(a).apply { setImageDrawable(Ic("search", Pal.sub)) }, lp(18.dp, 18.dp))
+        val et = a.inputField("", L.t("Buscar canción, artista o álbum", "Search song, artist or album")).apply { background = null; setPadding(10.dp, 11.dp, 6.dp, 11.dp); textSize = 15f; typeface = android.graphics.Typeface.DEFAULT }
+        et.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { query = s?.toString() ?: ""; build() }
+        })
+        sb.addView(et, lp(0, WRAP, 1f))
+        outer.addView(sb, lp(MATCH, WRAP).m(l = 14.dp, r = 14.dp, t = 4.dp, b = 6.dp))
         outer.addView(list, lp(MATCH, 0, 1f))
         outer.addView(mini, lp(MATCH, WRAP))
         view.addView(outer, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -319,7 +330,16 @@ class MusicScreen(a: MainActivity, private val title: String? = null, private va
         }
     }
 
+    private var query = ""
+    private fun nrm(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
+    private val shownSongs: List<Song> get() {
+        val w = nrm(query).split(' ').filter { it.isNotBlank() }
+        if (w.isEmpty()) return songs
+        return songs.filter { s -> val t = nrm(s.title + " " + s.artist + " " + s.album + " " + s.file.name); w.all { t.contains(it) } }
+    }
+
     private fun build() {
+        val songs = shownSongs
         rows.clear()
         when {
             fixed != null || tab == 0 -> rows.addAll(songs)

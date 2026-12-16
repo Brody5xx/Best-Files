@@ -96,6 +96,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         buildBar()
         main.addView(bar, lp(MATCH, WRAP))
         main.addView(selBarTop, lp(MATCH, WRAP))
+        if (mode !is Mode.Search) main.addView(buildFilter(), lp(MATCH, WRAP).m(l = 14.dp, r = 14.dp, b = 6.dp))
         if (isFolder) main.addView(crumbScroll, lp(MATCH, 36.dp).m(b = 4.dp))
         if (mode is Mode.Search) buildSearch()
         val content = FrameLayout(ctx)
@@ -273,7 +274,8 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             3 -> compareBy<FItem> { extOf(it.name) }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
             else -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }
         }
-        return l.sortedWith(compareBy<FItem> { !it.isDir }.then(if (sortDesc) cmp.reversed() else cmp))
+        val pins = Pins.all()
+        return l.sortedWith(compareBy<FItem> { it.path !in pins }.thenBy { !it.isDir }.then(if (sortDesc) cmp.reversed() else cmp))
     }
 
     private fun saveScroll() {
@@ -290,6 +292,8 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
 
     /** dirAnim: 1 = entrar, -1 = salir, 0 = solo refrescar */
     fun loadFolder(d: File, dirAnim: Int) {
+        // al cambiar de carpeta se limpia la búsqueda de esta sección
+        filterField?.let { if (it.text.isNotEmpty() && dir != d) it.setText("") }
         val g = ++gen
         showLoadingSoon(g)
         Ops.io.execute {
@@ -415,9 +419,8 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
                 val copy = ArrayList(batch); batch.clear()
                 Ops.main.post {
                     if (g != gen) return@post
-                    val start = adapter.items.size
-                    adapter.items.addAll(copy); adapter.notifyItemRangeInserted(start, copy.size)
-                    sub.text = fmtItems(adapter.items.size)
+                    adapter.appendItems(copy)
+                    sub.text = fmtItems(adapter.all.size)
                 }
             }
             val stack = ArrayDeque<File>(); stack.addAll(roots)
@@ -459,9 +462,9 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             is Mode.Category -> loadCategory(false)
             is Mode.TrashBin -> loadTrash(false)
             is Mode.Search -> searchField?.let { search(it.text.toString().trim()) }
-            is Mode.Items -> { val keep = adapter.items.filter { it.file.exists() }; if (keep.size != adapter.items.size) adapter.setItems(keep); if (keep.isEmpty()) showEmpty("check", L.t("Listo, no queda nada", "Done, nothing left")) }
+            is Mode.Items -> { val keep = adapter.all.filter { it.file.exists() }; if (keep.size != adapter.all.size) adapter.setItems(keep); if (keep.isEmpty()) showEmpty("check", L.t("Listo, no queda nada", "Done, nothing left")) }
             is Mode.Finder -> if (mode.find == Find.RECENT || mode.find == Find.LOCKED) loadFind(false)
-                else { val keep = adapter.items.filter { it.file.exists() }; if (keep.size != adapter.items.size) adapter.setItems(keep) }
+                else { val keep = adapter.all.filter { it.file.exists() }; if (keep.size != adapter.all.size) adapter.setItems(keep) }
         }
     }
 
@@ -602,6 +605,34 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         return false
     }
 
+    // ---------- Búsqueda dentro de esta sección ----------
+    private var filterField: android.widget.EditText? = null
+    private fun buildFilter(): View {
+        val box = ctx.hbox().apply { background = round(Pal.card, 18f); setPadding(14.dp, 0, 6.dp, 0); gravity = Gravity.CENTER_VERTICAL }
+        box.addView(ImageView(ctx).apply { setImageDrawable(Ic("search", Pal.sub)) }, lp(18.dp, 18.dp))
+        val where = when (val m = mode) {
+            is Mode.Category -> m.cat.title; is Mode.Finder -> m.find.title; is Mode.Items -> m.title
+            is Mode.TrashBin -> L.t("la papelera", "the trash"); else -> L.t("esta carpeta", "this folder")
+        }
+        val et = ctx.inputField("", L.t("Buscar en ", "Search in ") + where.lowercase()).apply { background = null; setPadding(10.dp, 11.dp, 6.dp, 11.dp); textSize = 15f; typeface = android.graphics.Typeface.DEFAULT }
+        val clear = ImageView(ctx).apply { setImageDrawable(Ic("close", Pal.sub, 2f)); setPadding(8.dp, 8.dp, 8.dp, 8.dp); background = ripple(null, 16f); visibility = View.GONE; setOnClickListener { et.setText("") } }
+        et.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                val q = s?.toString() ?: ""
+                clear.visibility = if (q.isEmpty()) View.GONE else View.VISIBLE
+                adapter.filter = q
+                if (adapter.all.isNotEmpty()) {
+                    if (adapter.items.isEmpty()) showEmpty("search", L.t("Nada con \"$q\" aquí", "Nothing with \"$q\" here")) else { empty.visibility = View.GONE; rv.visibility = View.VISIBLE }
+                }
+            }
+        })
+        box.addView(et, lp(0, WRAP, 1f)); box.addView(clear, lp(34.dp, 34.dp))
+        filterField = et
+        return box
+    }
+
     // ---------- Barra de acciones ----------
 
     private fun selAction(icon: String, text: String, color: Int = Pal.text, act: () -> Unit): View {
@@ -640,58 +671,87 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         return v
     }
 
-    private fun moreSel(anchor: View) {
+    private fun moreSel(@Suppress("UNUSED_PARAMETER") anchor: View) {
         val sel = adapter.selectedItems()
-        val items = ArrayList<PopMenu.Item>()
-        items.add(PopMenu.Item("zip", L.t("Comprimir (ZIP)", "Compress (ZIP)")) { zip() })
-        if (sel.size == 1 && !sel[0].isDir && TextOut.canRead(sel[0].file)) items.add(PopMenu.Item("spark", L.t("Preguntar a la IA", "Ask the AI")) { exitSelection(); a.push(AiScreen(a, sel[0].file)) })
-        if (sel.any { it.kind == Kind.IMAGE || it.kind == Kind.VIDEO }) items.add(PopMenu.Item("shrink", L.t("Reducir tamaño", "Reduce size")) {
-            val fs = sel.filter { it.kind == Kind.IMAGE || it.kind == Kind.VIDEO }.map { it.file }; exitSelection(); MediaTools.compress(a, fs, view) { refresh() }
-        })
-        if (sel.isNotEmpty() && sel.all { it.kind == Kind.IMAGE }) items.add(PopMenu.Item("pdf", L.t("Crear PDF con las fotos", "Make PDF from photos")) {
-            val fs = sel.map { it.file }; exitSelection(); MediaTools.photosToPdf(a, fs, view) { refresh() }
-        })
-        if (sel.size > 1 && !isTrash) items.add(PopMenu.Item("edit", L.t("Renombrar varios", "Batch rename")) {
-            val fs = sel.map { it.file }; exitSelection(); MediaTools.batchRename(a, fs, view) { refresh() }
-        })
-        if (sel.size == 1 && sel[0].kind.let { it == Kind.IMAGE || it == Kind.VIDEO || it == Kind.AUDIO })
-            items.add(PopMenu.Item("tv", L.t("Ver en la TV", "Show on TV")) { exitSelection(); Cast.show(a, sel[0].file) })
-        val isApk = sel.isNotEmpty() && sel.all { extOf(it.name) in setOf("apk", "apks", "xapk") }
-        items.add(PopMenu.Item("tv", if (isApk) L.t("Instalar en la TV", "Install on TV") else L.t("Enviar a la TV", "Send to TV")) {
-            if (!Adb.connected) { a.toast(L.t("Primero conecta tu TV", "Connect your TV first")); a.push(TvScreen(a)); return@Item }
-            val fs = sel.map { it.file }
-            exitSelection()
-            if (isApk) {
-                var errors: List<String> = emptyList()
-                Ops.run(a, L.t("Instalando en la TV", "Installing on TV"), { job -> job.total = fs.size.toLong(); errors = Adb.install(a, fs, job) }) { err -> TvScreen.installResult(a, view, err, errors, fs.size) }
-            } else Ops.run(a, L.t("Enviando a la TV", "Sending to TV"), { job -> Adb.push(fs, "/sdcard/Download/", job) }) { err ->
-                if (err == null) Snack.show(view, L.t("Enviado a Download de la TV", "Sent to the TV's Download folder")) else if (err !is Cancelled) Snack.show(view, L.t("Error: ", "Error: ") + (err.message ?: ""))
-            }
-        })
-        items.add(PopMenu.Item("bluetooth", L.t("Enviar por Bluetooth", "Send via Bluetooth")) { Open.bluetooth(a, sel.map { it.file }) })
+        if (sel.isEmpty()) return
+        val fs = sel.map { it.file }
+        val one = sel.size == 1
+        val f1 = sel[0]
+        val A = ActionSheet::Act
+        fun done(go: () -> Unit): () -> Unit = { exitSelection(); go() }
+        val isApk = sel.all { extOf(it.name) in setOf("apk", "apks", "xapk") }
         val locked = sel.filter { it.kind == Kind.LOCKED }
-        if (locked.isNotEmpty() && locked.size == sel.size) items.add(PopMenu.Item("unlock", L.t("Descifrar", "Decrypt")) { decryptDialog(locked.map { it.file }) })
-        else if (locked.isEmpty() && sel.none { it.isDir }) items.add(PopMenu.Item("lock", L.t("Cifrar con contraseña", "Encrypt with password")) { encryptDialog(sel.map { it.file }) })
-        if (sel.size == 1 && sel[0].isDir) items.add(PopMenu.Item("star", if (Favs.has(sel[0].file)) L.t("Quitar de favoritos", "Remove from favorites") else L.t("Agregar a favoritos", "Add to favorites")) {
-            if (Favs.has(sel[0].file)) Favs.remove(sel[0].file) else Favs.add(sel[0].file)
-            exitSelection(); Snack.show(view, L.t("Favoritos actualizados", "Favorites updated"))
+
+        // Abrir
+        val open = ArrayList<ActionSheet.Act>()
+        if (one && !f1.isDir) {
+            open += A("eye", L.t("Abrir", "Open"), Pal.text, done { Open.smart(a, f1.file) })
+            open += A("open", L.t("Abrir con...", "Open with..."), Pal.text) { Open.with(a, f1.file, true) }
+            open += A("file", L.t("Abrir como", "Open as"), Pal.text) { Open.asType(a, f1.file) }
+        }
+        if (one && f1.isDir) open += A("folder", L.t("Abrir", "Open"), Pal.text, done { a.push(FilesScreen(a, Mode.Folder(f1.file))) })
+        if (isApk) open += A("download", L.t("Instalar", "Install"), Pal.text, done { fs.forEach { PhoneInstall.install(a, it) } })
+        if (one && !isFolder) open += A("folder", L.t("Ir a la carpeta", "Go to folder"), Pal.text, done { f1.file.parentFile?.let { a.push(FilesScreen(a, Mode.Folder(it))) } })
+        if (one && f1.isDir && tabs != null) open += A("tabs", L.t("Abrir en pestaña nueva", "Open in new tab"), Pal.text, done { tabs?.add(f1.file) })
+
+        // Compartir y enviar
+        val send = ArrayList<ActionSheet.Act>()
+        send += A("share", L.t("Compartir", "Share"), Pal.text) { Open.share(a, fs) }
+        send += A("phone", L.t("Compartir por Wi-Fi", "Share over Wi-Fi"), Pal.text, done { a.push(ShareScreen(a, fs)) })
+        send += A("bluetooth", L.t("Bluetooth", "Bluetooth"), Pal.text) { Open.bluetooth(a, fs) }
+        if (one && f1.kind.let { it == Kind.IMAGE || it == Kind.VIDEO || it == Kind.AUDIO }) send += A("tv", L.t("Ver en la TV", "Show on TV"), Pal.text, done { Cast.show(a, f1.file) })
+        send += A("tv", if (isApk) L.t("Instalar en la TV", "Install on TV") else L.t("Enviar a la TV", "Send to TV"), Pal.text) {
+            if (!Adb.connected) { a.toast(L.t("Primero conecta tu TV", "Connect your TV first")); a.push(TvScreen(a)) } else {
+                exitSelection()
+                if (isApk) {
+                    var errors: List<String> = emptyList()
+                    Ops.run(a, L.t("Instalando en la TV", "Installing on TV"), { job -> job.total = fs.size.toLong(); errors = Adb.install(a, fs, job) }) { err -> TvScreen.installResult(a, view, err, errors, fs.size) }
+                } else Ops.run(a, L.t("Enviando a la TV", "Sending to TV"), { job -> Adb.push(fs, "/sdcard/Download/", job) }) { err ->
+                    if (err == null) Snack.show(view, L.t("Enviado a Download de la TV", "Sent to the TV's Download folder")) else if (err !is Cancelled) Snack.show(view, L.t("Error: ", "Error: ") + (err.message ?: ""))
+                }
+            }
+        }
+        if (one) send += A("home", L.t("Agregar al escritorio", "Add to home screen"), Pal.text, done { HomeShortcut.add(a, f1.file) })
+
+        // Organizar
+        val org = ArrayList<ActionSheet.Act>()
+        org += A("copy", L.t("Copiar a...", "Copy to..."), Pal.text) { FolderPicker.pick(a, L.t("Copiar a", "Copy to"), dir) { d -> exitSelection(); transfer(fs, d, false) } }
+        org += A("move", L.t("Mover a...", "Move to..."), Pal.text) { FolderPicker.pick(a, L.t("Mover a", "Move to"), dir) { d -> exitSelection(); transfer(fs, d, true) } }
+        val allFav = sel.all { Favs.has(it.file) }
+        org += A(if (allFav) "starfill" else "star", if (allFav) L.t("Quitar marcador", "Remove bookmark") else L.t("Agregar marcador", "Add bookmark"), Pal.text, done {
+            fs.forEach { if (allFav) Favs.remove(it) else Favs.add(it) }
+            Snack.show(view, if (allFav) L.t("Quitado de favoritos", "Removed from favorites") else L.t("En favoritos (pantalla de inicio)", "In favorites (home screen)"))
         })
-        if (sel.size == 1 && !sel[0].isDir) items.add(PopMenu.Item("open", L.t("Abrir con...", "Open with...")) { Open.with(a, sel[0].file, true) })
-        if (isVault) items.add(PopMenu.Item("download", L.t("Sacar a Descargas", "Move out to Downloads")) {
-            exitSelection(); transfer(sel.map { it.file }, File(Storage.root, "Download").apply { mkdirs() }, true)
-        }) else items.add(PopMenu.Item("lock", L.t("Mover a la bóveda", "Move to vault")) {
-            exitSelection()
-            Vault.moveIn(a, sel.map { it.file }) { err -> refresh(); if (err == null) Snack.show(view, L.t("Guardado en la bóveda", "Moved to the vault"), L.t("Abrir", "Open")) { Vault.open(a) } }
-        })
-        if (sel.size == 1 && Extract.canExtract(sel[0].name)) items.add(PopMenu.Item("extract", L.t("Extraer aquí", "Extract here")) { exitSelection(); extract(sel[0].file) })
-        if (!isFolder && sel.size == 1) items.add(PopMenu.Item("folder", L.t("Ir a la carpeta", "Go to folder")) {
-            exitSelection(); sel[0].file.parentFile?.let { a.push(FilesScreen(a, Mode.Folder(it))) }
-        })
-        if (sel.size == 1 && sel[0].isDir && tabs != null) items.add(PopMenu.Item("tabs", L.t("Abrir en pestaña nueva", "Open in new tab")) { exitSelection(); tabs?.add(sel[0].file) })
-        items.add(PopMenu.Item("phone", L.t("Enviar a otro teléfono", "Send to another phone")) { exitSelection(); a.push(ShareScreen(a, sel.map { it.file })) })
-        if (!isTrash) items.add(PopMenu.Item("tag", L.t("Etiqueta y nota", "Tag and note")) { val fs = sel.map { it.file }; exitSelection(); Tags.edit(a, fs) { adapter.notifyDataSetChanged() } })
-        items.add(PopMenu.Item("info", L.t("Detalles", "Details")) { details(sel) })
-        PopMenu.show(anchor, items)
+        val allPin = sel.all { Pins.has(it.file) }
+        if (isFolder) org += A("up", if (allPin) L.t("Quitar prioridad", "Remove priority") else L.t("Prioridad (arriba)", "Priority (on top)"), Pal.text, done { Pins.toggle(fs); refreshSorted() })
+        if (sel.size > 1 && !isTrash) org += A("edit", L.t("Renombrar varios", "Batch rename"), Pal.text, done { MediaTools.batchRename(a, fs, view) { refresh() } })
+        if (!isTrash) org += A("tag", L.t("Etiqueta y nota", "Tag and note"), Pal.text, done { Tags.edit(a, fs) { adapter.notifyDataSetChanged() } })
+        if (isVault) org += A("download", L.t("Sacar de la bóveda", "Out of the vault"), Pal.text, done { transfer(fs, File(Storage.root, "Download").apply { mkdirs() }, true) })
+        else org += A("lock", L.t("A la bóveda", "To the vault"), Pal.text, done { Vault.moveIn(a, fs) { err -> refresh(); if (err == null) Snack.show(view, L.t("Guardado en la bóveda", "Moved to the vault"), L.t("Abrir", "Open")) { Vault.open(a) } } })
+
+        // Comprimir y proteger
+        val pack = ArrayList<ActionSheet.Act>()
+        pack += A("zip", L.t("Comprimir", "Compress"), Pal.text) { zip() }
+        if (one && Extract.canExtract(f1.name)) {
+            pack += A("extract", L.t("Extraer aquí", "Extract here"), Pal.text, done { extract(f1.file) })
+            pack += A("extract", L.t("Extraer a...", "Extract to..."), Pal.text) { FolderPicker.pick(a, L.t("Extraer a", "Extract to"), dir) { d -> exitSelection(); extract(f1.file, d) } }
+        }
+        if (locked.isNotEmpty() && locked.size == sel.size) pack += A("unlock", L.t("Descifrar", "Decrypt"), Pal.text) { decryptDialog(locked.map { it.file }) }
+        else if (locked.isEmpty() && sel.none { it.isDir }) pack += A("lock", L.t("Cifrar", "Encrypt"), Pal.text) { encryptDialog(fs) }
+        if (sel.any { it.kind == Kind.IMAGE || it.kind == Kind.VIDEO }) pack += A("shrink", L.t("Reducir tamaño", "Reduce size"), Pal.text, done { MediaTools.compress(a, sel.filter { it.kind == Kind.IMAGE || it.kind == Kind.VIDEO }.map { it.file }, view) { refresh() } })
+        if (sel.all { it.kind == Kind.IMAGE }) pack += A("pdf", L.t("Fotos a PDF", "Photos to PDF"), Pal.text, done { MediaTools.photosToPdf(a, fs, view) { refresh() } })
+
+        // Información
+        val info = ArrayList<ActionSheet.Act>()
+        info += A("info", L.t("Propiedades", "Properties"), Pal.text) { details(sel) }
+        if (one) info += A("globe", L.t("Búsqueda web", "Web search"), Pal.text) { Open.webSearch(a, f1.name) }
+        if (one && !f1.isDir && TextOut.canRead(f1.file)) info += A("spark", L.t("Preguntar a la IA", "Ask the AI"), Pal.text, done { a.push(AiScreen(a, f1.file)) })
+
+        val title = if (one) f1.name else L.t("${sel.size} seleccionados", "${sel.size} selected")
+        ActionSheet.show(a, title, listOf(
+            L.t("Abrir", "Open") to open, L.t("Compartir y enviar", "Share and send") to send, L.t("Organizar", "Organize") to org,
+            L.t("Comprimir y proteger", "Compress and protect") to pack, L.t("Información", "Info") to info,
+        ))
     }
 
     // ---------- Acciones ----------
@@ -820,8 +880,8 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
 
     private fun removeLocal(f: List<File>) {
         val paths = f.map { it.absolutePath }.toSet()
-        val keep = adapter.items.filter { it.path !in paths }
-        if (keep.size != adapter.items.size) adapter.setItems(keep)
+        val keep = adapter.all.filter { it.path !in paths }
+        if (keep.size != adapter.all.size) adapter.setItems(keep)
     }
 
     private fun zip() {
@@ -842,9 +902,9 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         }
     }
 
-    private fun extract(z: File) {
+    private fun extract(z: File, dest: File? = null) {
         var out: File? = null
-        val parent = z.parentFile ?: return
+        val parent = dest ?: z.parentFile ?: return
         Ops.run(a, L.t("Extrayendo", "Extracting"), { job -> out = Extract.run(z, parent, job) }) { err ->
             out?.let { Ops.scan(ctx, listOf(it)) }
             refresh()
@@ -903,7 +963,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
     }
 
     private fun refreshSorted() {
-        adapter.setItems(sorted(adapter.items.toList()))
+        adapter.setItems(sorted(adapter.all.toList()))
         rv.scheduleLayoutAnimation()
     }
 

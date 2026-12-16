@@ -98,6 +98,7 @@ class Ic(val name: String, var color: Int, private val sw: Float = 1.8f) : Drawa
                 ln(10f, 6f, 10f, 8.5f); ln(13f, 6f, 13f, 8.5f); ln(16f, 6f, 16f, 8.5f)
             }
             "play" -> path(true) { moveTo(8f, 5f); lineTo(19f, 12f); lineTo(8f, 19f); close() }
+            "up" -> { ln(5f, 4.5f, 19f, 4.5f); ln(12f, 20f, 12f, 9f); path { moveTo(7.5f, 13.5f); lineTo(12f, 9f); lineTo(16.5f, 13.5f) } }
             "history" -> { path { moveTo(4.5f, 12f); quadTo(4.5f, 4.5f, 12f, 4.5f); quadTo(19.5f, 4.5f, 19.5f, 12f); quadTo(19.5f, 19.5f, 12f, 19.5f); quadTo(7.5f, 19.5f, 5.5f, 16f) }; path { moveTo(2.5f, 9.5f); lineTo(4.5f, 12.5f); lineTo(7f, 10f) }; path { moveTo(12f, 8f); lineTo(12f, 12f); lineTo(15f, 14f) } }
             "moon" -> { path { moveTo(19f, 14.5f); quadTo(17.5f, 15.5f, 15.5f, 15.5f); quadTo(9f, 15.5f, 8.5f, 9f); quadTo(8.5f, 6.5f, 10f, 4.8f); quadTo(4.5f, 6f, 4.5f, 12f); quadTo(4.5f, 19.5f, 12f, 19.5f); quadTo(17f, 19.5f, 19f, 14.5f) } }
             "mic" -> { rr(9f, 3f, 15f, 14f, 3f, false); path { moveTo(5.5f, 11f); quadTo(5.5f, 17.5f, 12f, 17.5f); quadTo(18.5f, 17.5f, 18.5f, 11f) }; ln(12f, 17.5f, 12f, 21f); ln(9f, 21f, 15f, 21f) }

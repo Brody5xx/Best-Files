@@ -32,7 +32,19 @@ class FileAdapter(
     override fun getItemCount() = items.size
     override fun getItemId(position: Int) = items[position].path.hashCode().toLong()
 
-    fun setItems(list: List<FItem>) { items.clear(); items.addAll(list); notifyDataSetChanged() }
+    /** Todos los elementos (items = los que se ven con el filtro de búsqueda) */
+    val all = ArrayList<FItem>()
+    var filter = ""
+        set(v) { field = v; refilter() }
+    private fun norm(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
+    private fun match(l: List<FItem>): List<FItem> {
+        val words = norm(filter).split(' ').filter { it.isNotBlank() }
+        if (words.isEmpty()) return l
+        return l.filter { f -> val n = norm(f.name); words.all { n.contains(it) } }
+    }
+    private fun refilter() { items.clear(); items.addAll(match(all)); notifyDataSetChanged() }
+    fun setItems(list: List<FItem>) { val c = ArrayList(list); all.clear(); all.addAll(c); refilter() }
+    fun appendItems(list: List<FItem>) { all.addAll(list); val m = match(list); val start = items.size; items.addAll(m); notifyItemRangeInserted(start, m.size) }
     fun selectedItems() = items.filter { it.path in selected }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {

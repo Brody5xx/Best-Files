@@ -137,6 +137,8 @@ class MainActivity : Activity() {
         host = FrameLayout(this).apply { setBackgroundColor(Pal.bg) }
         setContentView(host)
         if (hasAccess()) start() else showWelcome()
+        // abierto desde un acceso directo de la pantalla de inicio
+        if (hasAccess() && intent?.getStringExtra("openPath") != null) host.post { onNewIntent(intent) }
         // la bóveda se cierra sola al apagar la pantalla
         registerReceiver(screenOff, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
@@ -152,6 +154,7 @@ class MainActivity : Activity() {
         if (intent?.getBooleanExtra("tvremote", false) == true && hasAccess() && stack.lastOrNull() !is RemoteCtlScreen) {
             if (Adb.connected) push(RemoteCtlScreen(this)) else push(TvScreen(this))
         }
+        intent?.getStringExtra("openPath")?.let { p -> intent.removeExtra("openPath"); val f = File(p); if (hasAccess()) { if (f.exists()) Open.smart(this, f) else toast(L.t("Ese archivo ya no existe", "That file no longer exists")) } }
         if (intent?.getBooleanExtra("temp", false) == true && hasAccess() && stack.lastOrNull() !is TempScreen) push(TempScreen(this))
         if (intent?.getBooleanExtra("timers", false) == true && hasAccess() && stack.lastOrNull() !is TimersScreen) push(TimersScreen(this))
     }
@@ -507,7 +510,7 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         val card = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
         for (f in favs) {
             val r = listRow("starfill", 0xFFF5A524.toInt(), f.name.ifEmpty { f.absolutePath }, a.label(f.absolutePath.removePrefix(Storage.root.absolutePath).ifEmpty { "/" }, 12f, Pal.sub, lines = 1)) {
-                a.push(FilesScreen(a, Mode.Folder(f)))
+                Open.smart(a, f)
             }
             r.setOnLongClickListener {
                 Dlg(a).title(f.name).btn(L.t("Cancelar", "Cancel"), Pal.sub).btn(L.t("Quitar de favoritos", "Remove from favorites"), Pal.danger) { Favs.remove(f); loadFavs() }.show(); true
