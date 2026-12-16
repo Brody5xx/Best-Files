@@ -24,6 +24,7 @@ class DualScreen(a: MainActivity, top: File, bottom: File) : Screen(a) {
     init {
         view.setBackgroundColor(Pal.bg)
         p1.other = p2; p2.other = p1
+        p1.enableDrop(); p2.enableDrop()
         w1.addView(p1.view, FrameLayout.LayoutParams(MATCH, MATCH))
         w2.addView(p2.view, FrameLayout.LayoutParams(MATCH, MATCH))
         view.addView(line1, lp(MATCH, 3.dp))

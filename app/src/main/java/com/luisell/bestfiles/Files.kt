@@ -111,6 +111,10 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         rv.setPadding(8.dp, 0, 8.dp, 110.dp)
         rv.adapter = adapter
         adapter.onThumb = { it, _ -> rv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); peek(it) }
+        if (!isTrash && Prefs.sp.getBoolean("quicklook", true)) adapter.onQuick = { _, p ->
+            rv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            QuickLook(a, adapter.items.toList(), p) { f -> val i = adapter.items.indexOfFirst { it.path == f.path }; if (i >= 0) toggle(f, i) }
+        }
         // marcar deslizando el dedo
         rv.post { rv.addOnItemTouchListener(drag) }
         rv.itemAnimator?.changeDuration = 120
@@ -180,7 +184,8 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
                         PopMenu.Item("selall", L.t("Seleccionar todo", "Select all")) { selectAll() },
                         PopMenu.Item("text", L.t("Archivo de texto nuevo", "New text file")) { newText() },
                         PopMenu.Item("chart", L.t("Analizar espacio aquí", "Analyze space here")) { dir?.let { a.push(AnalyzerScreen(a, it)) } },
-                    ) + (if (dual) emptyList() else listOf(PopMenu.Item("dual", L.t("Doble panel", "Dual pane")) { dir?.let { a.push(DualScreen(a, it, Storage.root)) } })) + listOf(
+                    ) + (if (dual) listOf(PopMenu.Item("copies", L.t("Comparar con el otro panel", "Compare with the other pane")) { val x = dir; val y = other?.dir; if (x != null && y != null && x.absolutePath != y.absolutePath) a.push(CompareScreen(a, x, y)) else a.toast(L.t("Los dos paneles están en la misma carpeta", "Both panes are in the same folder")) })
+                        else listOf(PopMenu.Item("dual", L.t("Doble panel", "Dual pane")) { dir?.let { a.push(DualScreen(a, it, Storage.root)) } })) + listOf(
                         PopMenu.Item(if (dir?.let { Favs.has(it) } == true) "starfill" else "star",
                             if (dir?.let { Favs.has(it) } == true) L.t("Quitar de favoritos", "Remove from favorites") else L.t("Agregar a favoritos", "Add to favorites")) {
                             dir?.let { d -> if (Favs.has(d)) { Favs.remove(d); Snack.show(view, L.t("Quitada de favoritos", "Removed from favorites")) } else { Favs.add(d); Snack.show(view, L.t("Agregada a favoritos", "Added to favorites")) } }
@@ -413,7 +418,10 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         val qq = q.lowercase()
         val qn = norm(q)
         val inside = Prefs.sp.getBoolean("searchInside", false)
+        val words = ContentIndex.normText(q).split(Regex("\\s+")).filter { it.isNotBlank() }
+        ContentIndex.init(ctx)
         Ops.io.execute {
+            var docs = 0; var lastNote = 0L
             val batch = ArrayList<FItem>()
             var last = System.currentTimeMillis()
             var total = 0
@@ -437,15 +445,11 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
                     val isDir = f.isDirectory
                     if (isDir) stack.add(f)
                     if (norm(f.name).contains(qn)) { batch.add(FItem(f, isDir = isDir)); total++ }
-                    else if (inside && !isDir && extOf(f.name) in TextOut.SEARCH_EXT) {
-                        val t = TextOut.plain(f)
-                        if (t != null) {
-                            val nt = norm(t); val at = nt.indexOf(qn)
-                            if (at >= 0) {
-                                val snip = t.substring(maxOf(0, at - 30), minOf(t.length, at + qq.length + 50)).replace(Regex("\\s+"), " ").trim()
-                                batch.add(FItem(f, isDir = false, extra = "“…$snip…”")); total++
-                            }
-                        }
+                    else if (inside && !isDir && extOf(f.name) in ContentIndex.EXT && words.isNotEmpty()) {
+                        // dentro del documento: todas las palabras, en cualquier orden
+                        val t = ContentIndex.text(f); docs++
+                        if (t != null) ContentIndex.match(t, words)?.let { snip -> batch.add(FItem(f, isDir = false, extra = "“$snip”")); total++ }
+                        if (System.currentTimeMillis() - lastNote > 400) { lastNote = System.currentTimeMillis(); val n = docs; Ops.main.post { if (g == gen) sub.text = L.t("Leyendo documentos: $n", "Reading documents: $n") } }
                     }
                 }
                 if (System.currentTimeMillis() - last > 150) { flush(); last = System.currentTimeMillis() }
@@ -539,6 +543,8 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
 
     private fun longClick(it: FItem, p: Int) {
         rv.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        // doble panel: mantener presionado algo ya marcado = arrastrarlo al otro panel
+        if (other != null && adapter.selecting && it.path in adapter.selected) { startDrag(p); return }
         // con cosas ya marcadas, mantener presionado abre el archivo para revisarlo (no cambia lo marcado)
         if (adapter.selecting && !it.isDir && peek(it)) return
         val wasSelecting = adapter.selecting
@@ -549,6 +555,66 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         if (!Prefs.sp.getBoolean("peekTip", false) && !adapter.grid && !it.isDir) {
             Prefs.sp.edit().putBoolean("peekTip", true).apply()
             Snack.show(view, L.t("Consejo: toca la foto pequeña para verla, o mantén presionado un archivo para abrirlo, sin perder lo marcado.", "Tip: tap the small picture to view it, or long-press a file to open it, without losing your selection."))
+        }
+    }
+
+    // ---------- Arrastrar y soltar (doble panel) ----------
+    private fun startDrag(p: Int) {
+        val fs = files(); if (fs.isEmpty()) return
+        val row = rv.findViewHolderForAdapterPosition(p)?.itemView ?: return
+        val badge = ctx.hbox().apply {
+            gravity = Gravity.CENTER_VERTICAL; background = round(Pal.accent, 18f); setPadding(14.dp, 10.dp, 16.dp, 10.dp)
+            addView(ImageView(ctx).apply { setImageDrawable(Ic(if (fs.size == 1 && fs[0].isDirectory) "folderfill" else "copy", Color.WHITE)) }, lp(20.dp, 20.dp).m(r = 8.dp))
+            addView(ctx.label(if (fs.size == 1) fs[0].name else fmtItems(fs.size), 14f, Color.WHITE, true, 1))
+        }
+        badge.measure(View.MeasureSpec.makeMeasureSpec(row.width, View.MeasureSpec.AT_MOST), View.MeasureSpec.UNSPECIFIED)
+        badge.layout(0, 0, badge.measuredWidth, badge.measuredHeight)
+        val shadow = object : View.DragShadowBuilder(badge) {
+            override fun onProvideShadowMetrics(size: android.graphics.Point, touch: android.graphics.Point) { size.set(badge.measuredWidth, badge.measuredHeight); touch.set(badge.measuredWidth / 2, badge.measuredHeight + 10.dp) }
+            override fun onDrawShadow(c: android.graphics.Canvas) { badge.draw(c) }
+        }
+        val clip = android.content.ClipData.newPlainText("bestfiles", fs.joinToString("\n") { it.absolutePath })
+        row.startDragAndDrop(clip, shadow, this, 0)
+        if (!Prefs.sp.getBoolean("dragTip", false)) Prefs.sp.edit().putBoolean("dragTip", true).apply()
+    }
+
+    fun enableDrop() { if (dropOverlay == null) setupDrop() }
+    private var dropOverlay: View? = null
+    /** El otro panel recibe lo que se suelta encima */
+    private fun setupDrop() {
+        val ov = ctx.vbox().apply {
+            gravity = Gravity.CENTER; visibility = View.GONE
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 22f.dp; setColor(Pal.accentSoft and 0x00FFFFFF or 0xDD000000.toInt()); setStroke(3.dp, Pal.accent, 14f.dp, 9f.dp) }
+            addView(ImageView(ctx).apply { setImageDrawable(Ic("download", Pal.accent)) }, lp(36.dp, 36.dp))
+            addView(ctx.label("", 16f, Pal.text, true).apply { gravity = Gravity.CENTER; tag = "t" }, lp(WRAP, WRAP).m(t = 10.dp))
+        }
+        view.addView(ov, FrameLayout.LayoutParams(MATCH, MATCH).apply { setMargins(10.dp, 10.dp, 10.dp, 10.dp) })
+        dropOverlay = ov
+        view.setOnDragListener { _, e ->
+            val from = e.localState as? FilesScreen
+            if (from == null || from === this) return@setOnDragListener e.action == android.view.DragEvent.ACTION_DRAG_STARTED && false
+            when (e.action) {
+                android.view.DragEvent.ACTION_DRAG_STARTED -> true
+                android.view.DragEvent.ACTION_DRAG_ENTERED -> {
+                    ov.findViewWithTag<TextView>("t").text = L.t("Suelta aquí para pasarlo a\n", "Drop here to send it to\n") + (dir?.name ?: "")
+                    ov.visibility = View.VISIBLE; ov.alpha = 0f; ov.scaleX = 0.96f; ov.scaleY = 0.96f
+                    ov.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160).start()
+                    rv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); true
+                }
+                android.view.DragEvent.ACTION_DRAG_EXITED, android.view.DragEvent.ACTION_DRAG_ENDED -> { ov.animate().alpha(0f).setDuration(140).withEndAction { ov.visibility = View.GONE }.start(); true }
+                android.view.DragEvent.ACTION_DROP -> {
+                    val d = dir ?: return@setOnDragListener false
+                    val fs = from.files()
+                    if (fs.isEmpty()) return@setOnDragListener false
+                    rv.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    Dlg(ctx).title(if (fs.size == 1) fs[0].name else fmtItems(fs.size)).message(L.t("¿Qué hago en \"${d.name}\"?", "What should I do in \"${d.name}\"?"))
+                        .option("copy", L.t("Copiar aquí", "Copy here")) { from.exitSelection(); transfer(fs, d, false) }
+                        .option("move", L.t("Mover aquí", "Move here")) { from.exitSelection(); transfer(fs, d, true) }
+                        .btn(L.t("Cancelar", "Cancel"), Pal.sub).show()
+                    true
+                }
+                else -> true
+            }
         }
     }
 
@@ -579,6 +645,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
     }
 
     private fun startSelection() {
+        if (other != null && !Prefs.sp.getBoolean("dragTip", false)) Snack.show(view, L.t("Para pasar al otro panel: mantén presionado algo marcado y arrástralo hacia allá.", "To send to the other pane: long-press something selected and drag it there."))
         adapter.selecting = true
         adapter.notifyItemRangeChanged(0, adapter.items.size, "sel")
         bar.visibility = View.GONE
@@ -703,6 +770,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             open += A("file", L.t("Abrir como", "Open as"), Pal.text) { Open.asType(a, f1.file) }
         }
         if (one && f1.isDir) open += A("folder", L.t("Abrir", "Open"), Pal.text, done { a.push(FilesScreen(a, Mode.Folder(f1.file))) })
+        if (sel.size == 2 && sel.all { it.isDir }) open += A("copies", L.t("Comparar las dos", "Compare both"), Pal.text, done { a.push(CompareScreen(a, fs[0], fs[1])) })
         if (one && !f1.isDir && extOf(f1.name) == "pdf") open += A("edit", L.t("Llenar y firmar", "Fill and sign"), Pal.text, done { a.push(PdfSignScreen(a, f1.file)) })
         if (isApk) open += A("download", L.t("Instalar", "Install"), Pal.text, done { fs.forEach { PhoneInstall.install(a, it) } })
         if (one && !isFolder) open += A("folder", L.t("Ir a la carpeta", "Go to folder"), Pal.text, done { f1.file.parentFile?.let { a.push(FilesScreen(a, Mode.Folder(it))) } })

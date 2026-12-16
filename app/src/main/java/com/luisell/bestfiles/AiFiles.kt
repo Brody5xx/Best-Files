@@ -155,7 +155,7 @@ object TextOut {
     fun ocr(bm: Bitmap): String = try { Tasks.await(reader.process(InputImage.fromBitmap(bm, 0))).text } catch (_: Exception) { "" }
 }
 
-private fun java.io.InputStream.readNBytes2(n: Int): ByteArray {
+internal fun java.io.InputStream.readNBytes2(n: Int): ByteArray {
     val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16384); var left = n
     while (left > 0) { val r = read(buf, 0, minOf(buf.size, left)); if (r < 0) break; out.write(buf, 0, r); left -= r }
     return out.toByteArray()

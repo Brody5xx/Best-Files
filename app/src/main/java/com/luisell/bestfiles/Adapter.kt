@@ -24,6 +24,8 @@ class FileAdapter(
     var grid = false
     /** Tocar la foto pequeña mientras hay cosas marcadas (para verla sin desmarcar) */
     var onThumb: ((FItem, Int) -> Boolean)? = null
+    /** Tocar la miniatura sin estar seleccionando: vista rápida */
+    var onQuick: ((FItem, Int) -> Unit)? = null
 
     class VH(val root: View, val thumbBox: FrameLayout, val icon: ImageView, val thumb: ImageView,
              val name: TextView, val sub: TextView?, val check: ImageView, val playBadge: ImageView) : RecyclerView.ViewHolder(root)
@@ -122,6 +124,7 @@ class FileAdapter(
         if (!grid) {
             h.thumbBox.setOnClickListener { _ ->
                 val p = h.bindingAdapterPosition; if (p < 0) return@setOnClickListener
+                if (!selecting && onQuick != null) { onQuick?.invoke(items[p], p); return@setOnClickListener }
                 if (!(selecting && onThumb?.invoke(items[p], p) == true)) onClick(items[p], p)
             }
             h.thumbBox.setOnLongClickListener { _ -> val p = h.bindingAdapterPosition; if (p >= 0) onLong(items[p], p); true }

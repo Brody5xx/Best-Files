@@ -134,6 +134,7 @@ class MainActivity : Activity() {
         TempMedia.start(this)
         if (hasAccess()) Backup.auto(this)
         StorageAlert.schedule(this)
+        ContentIndex.init(this)
         paintBars()
         host = FrameLayout(this).apply { setBackgroundColor(Pal.bg) }
         setContentView(host)
@@ -380,6 +381,7 @@ class HomeScreen(a: MainActivity) : Screen(a) {
             },
             tile("chart", 0xFF0EA5E9.toInt(), L.t("Espacio", "Space"), a.label(L.t("Qué ocupa más", "What uses most"), 11.5f, Pal.sub, lines = 2)) { a.push(AnalyzerScreen(a, Storage.root)) },
             tile("finger", 0xFF8B5CF6.toInt(), L.t("Bóveda", "Vault"), a.label(L.t("Carpeta secreta", "Secret folder"), 11.5f, Pal.sub, lines = 2)) { Vault.open(a) },
+            tile("copies", 0xFF0D9488.toInt(), L.t("Comparar carpetas", "Compare folders"), a.label(L.t("Qué le falta a cada una", "What each one is missing"), 11.5f, Pal.sub, lines = 2)) { Compare.start(a) },
             tile("dual", 0xFF14B8A6.toInt(), L.t("Doble panel", "Dual pane"), a.label(L.t("Dos carpetas a la vez", "Two folders at once"), 11.5f, Pal.sub, lines = 2)) { a.push(DualScreen(a, Storage.root, File(Storage.root, "Download").let { if (it.isDirectory) it else Storage.root })) },
         )
         grid3(tools)
