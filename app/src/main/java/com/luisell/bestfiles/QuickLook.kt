@@ -37,6 +37,8 @@ class QuickLook(private val a: MainActivity, list0: List<FItem>, idx0: Int, priv
         set(v) { levels[levels.size - 1] = levels.last().first to v }
     private val nested get() = levels.size > 1
     private val backBtn = ImageView(a)
+    private val starBtn = ImageView(a)
+    private fun paintStar() { val on = Favs.has(list[idx].file); starBtn.setImageDrawable(Ic(if (on) "starfill" else "star", if (on) 0xFFF5A524.toInt() else Pal.text)) }
     private val d = Dialog(a)
     private val card = a.vbox().apply { background = round(Pal.card, 28f); setPadding(0, 10.dp, 0, 12.dp) }
     private val name = a.label("", 16.5f, Pal.text, true, 2)
@@ -56,6 +58,7 @@ class QuickLook(private val a: MainActivity, list0: List<FItem>, idx0: Int, priv
         head.addView(backBtn, lp(42.dp, 42.dp).m(r = 2.dp))
         val tc = a.vbox().apply { setPadding(8.dp, 0, 0, 0) }; tc.addView(name); tc.addView(info, lp(MATCH, WRAP).m(t = 2.dp))
         head.addView(tc, lp(0, WRAP, 1f))
+        head.addView(starBtn.apply { setPadding(10.dp, 10.dp, 10.dp, 10.dp); background = ripple(null, 20f); setOnClickListener { val f = list[idx].file; val on = Favs.toggle(f); paintStar(); animate().scaleX(1.3f).scaleY(1.3f).setDuration(110).withEndAction { animate().scaleX(1f).scaleY(1f).setDuration(140).start() }.start(); a.toast(if (on) L.t("Agregado a favoritos", "Added to favorites") else L.t("Quitado de favoritos", "Removed from favorites")) } }, lp(44.dp, 44.dp))
         head.addView(a.iconBtn("close") { d.dismiss() })
         card.addView(head, lp(MATCH, WRAP))
         stage.background = round(if (Pal.dark) 0xFF0C0D11.toInt() else 0xFFF1F3F7.toInt(), 18f); stage.clipToOutline = true; stage.outlineProvider = RoundOutline(18f.dp)
@@ -151,6 +154,7 @@ class QuickLook(private val a: MainActivity, list0: List<FItem>, idx0: Int, priv
         val my = ++token
         name.text = it.name
         backBtn.visibility = if (nested) View.VISIBLE else View.GONE
+        paintStar()
         val n = if (it.isDir) (it.file.list()?.size ?: 0) else 0
         info.text = (if (it.isDir) fmtItems(n) + "  ·  …" else fmtSize(it.size)) + "  ·  " + fmtDate(it.modified)
         if (it.isDir) FolderSize.get(it.file) { sz -> if (my == token) info.text = fmtItems(n) + "  ·  " + fmtSize(sz) + "  ·  " + fmtDate(it.modified) }

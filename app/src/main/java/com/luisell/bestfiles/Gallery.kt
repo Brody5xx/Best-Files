@@ -94,6 +94,7 @@ class GalleryScreen(a: MainActivity, private val album: File? = null) : Screen(a
         val tc = a.vbox(); tc.addView(a.label(album?.name ?: L.t("Galería", "Gallery"), 20f, Pal.text, true, 1), lp(MATCH, WRAP)); tc.addView(sub, lp(MATCH, WRAP).m(t = 3.dp))
         bar.addView(tc, lp(0, WRAP, 1f).m(l = 4.dp))
         bar.addView(a.iconBtn("sort") { SortPick.show(a, "gal", listOf(SortPick.DATE, SortPick.NAME, SortPick.SIZE, SortPick.TYPE), 0, true) { build(); rv.scrollToPosition(0) } })
+        bar.addView(a.iconBtn("pin") { a.push(PhotoMapScreen(a)) })
         bar.addView(a.iconBtn("search") { a.push(PhotoSearchScreen(a)) })
         if (album != null) bar.addView(a.iconBtn("folder") { a.push(FilesScreen(a, Mode.Folder(album))) })
         outer.addView(bar, lp(MATCH, WRAP))

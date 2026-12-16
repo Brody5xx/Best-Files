@@ -111,10 +111,13 @@ object Crypt {
 /** Carpetas favoritas (sin límite) */
 object Favs {
     fun list(): List<File> = (Prefs.sp.getString("favs", "") ?: "").split('\n').filter { it.isNotBlank() }.map { File(it) }.filter { it.exists() }
-    fun has(f: File) = list().any { it.absolutePath == f.absolutePath }
+    @Volatile private var set: Set<String>? = null
+    /** Rápido, para poner la estrella en cada fila */
+    fun has(f: File) = (set ?: (Prefs.sp.getString("favs", "") ?: "").split('\n').filter { it.isNotBlank() }.toSet().also { set = it }).contains(f.absolutePath)
+    fun toggle(f: File): Boolean { return if (has(f)) { remove(f); false } else { add(f); true } }
     fun add(f: File) { if (!has(f)) save(list() + f) }
     fun remove(f: File) = save(list().filter { it.absolutePath != f.absolutePath })
-    private fun save(l: List<File>) = Prefs.sp.edit().putString("favs", l.joinToString("\n") { it.absolutePath }).apply()
+    private fun save(l: List<File>) { set = null; Prefs.sp.edit().putString("favs", l.joinToString("\n") { it.absolutePath }).apply() }
 }
 
 /** Herramientas que buscan en todo el teléfono */
@@ -315,4 +318,10 @@ object Similar {
         for (g in groups) { gnum++; for (ph in g) out.add(FItem(File(ph.path), isDir = false, extra = gnum)); if (out.size > 5000) break }
         return out
     }
+}
+
+/** Todos los favoritos juntos (con su estrella) */
+object FavsScreen {
+    fun make(a: MainActivity): FilesScreen = FilesScreen(a, Mode.Items(L.t("Favoritos", "Favorites"),
+        Favs.list().sortedWith(compareBy<java.io.File> { !it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }).map { FItem(it) }))
 }

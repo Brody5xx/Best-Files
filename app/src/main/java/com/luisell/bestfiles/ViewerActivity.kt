@@ -112,6 +112,12 @@ class ViewerActivity : Activity() {
             // llenar y firmar: se abre en la pantalla principal de Best Files
             startActivity(Intent(this, MainActivity::class.java).putExtra("signPdf", file.absolutePath).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)); finish()
         }.apply { tag = "sign" })
+        bar.addView(iconBtn(if (Favs.has(file)) "starfill" else "star", if (Favs.has(file)) 0xFFF5A524.toInt() else Color.WHITE) { v ->
+            val on = Favs.toggle(file)
+            (v as ImageView).setImageDrawable(Ic(if (on) "starfill" else "star", if (on) 0xFFF5A524.toInt() else Color.WHITE))
+            v.animate().scaleX(1.3f).scaleY(1.3f).setDuration(110).withEndAction { v.animate().scaleX(1f).scaleY(1f).setDuration(140).start() }.start()
+            toast(if (on) L.t("Agregado a favoritos", "Added to favorites") else L.t("Quitado de favoritos", "Removed from favorites"))
+        }.apply { tag = "star"; visibility = if (file.absolutePath.startsWith(cacheDir.absolutePath)) View.GONE else View.VISIBLE })
         bar.addView(iconBtn("tv", Color.WHITE) { Cast.show(this, file) }.apply { tag = "tv" })
         bar.addView(iconBtn("share", Color.WHITE) { Open.share(this, listOf(file)) })
         bar.addView(iconBtn("open", Color.WHITE) { Open.with(this, file, true) })

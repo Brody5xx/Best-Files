@@ -60,7 +60,7 @@ object DocView {
     }
 
     // ---------- Word ----------
-    private fun docxHtml(a: Activity, f: File): String = ZipFile(f).use { z ->
+    internal fun docxHtml(a: Activity, f: File): String = ZipFile(f).use { z ->
         if (extOf(f.name) == "odt") return@use "<p>" + (TextOut.plain(f) ?: "").replace("&", "&amp;").replace("<", "&lt;").replace("\n", "</p><p>") + "</p>"
         // imágenes: rId -> archivo
         val rels = HashMap<String, String>()

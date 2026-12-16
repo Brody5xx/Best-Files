@@ -207,6 +207,9 @@ class MainActivity : Activity() {
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        // permiso de ubicación de las fotos: lo leído antes venía escondido, se vuelve a leer
+        if (requestCode == 91) { if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) { GeoIndex.clear(this); stack.lastOrNull()?.resume() }; return }
+        if (requestCode == 82) return
         if (hasAccess()) start()
     }
 
@@ -384,6 +387,9 @@ class HomeScreen(a: MainActivity) : Screen(a) {
             },
             tile("chart", 0xFF0EA5E9.toInt(), L.t("Espacio", "Space"), a.label(L.t("Qué ocupa más", "What uses most"), 11.5f, Pal.sub, lines = 2)) { a.push(AnalyzerScreen(a, Storage.root)) },
             tile("finger", 0xFF8B5CF6.toInt(), L.t("Bóveda", "Vault"), a.label(L.t("Carpeta secreta", "Secret folder"), 11.5f, Pal.sub, lines = 2)) { Vault.open(a) },
+            tile("pin", 0xFF0EA5E9.toInt(), L.t("Fotos en el mapa", "Photos on the map"), a.label(L.t("Dónde tomaste cada foto", "Where you took each photo"), 11.5f, Pal.sub, lines = 2)) { a.push(PhotoMapScreen(a)) },
+            tile("starfill", 0xFFF5A524.toInt(), L.t("Favoritos", "Favorites"), a.label(L.t("Todo lo que tiene estrella", "Everything with a star"), 11.5f, Pal.sub, lines = 2)) { a.push(FavsScreen.make(a)) },
+            tile("palette", 0xFFEC4899.toInt(), L.t("Por color", "By color"), a.label(L.t("Carpetas y archivos con color", "Folders and files with a color"), 11.5f, Pal.sub, lines = 2)) { Tags.browse(a) },
             tile("chat", 0xFF25D366.toInt(), L.t("Limpiar WhatsApp", "Clean WhatsApp"), a.label(L.t("Fotos, videos y audios viejos", "Old photos, videos and audio"), 11.5f, Pal.sub, lines = 2)) { a.push(WhatsAppScreen(a)) },
             tile("copies", 0xFF0D9488.toInt(), L.t("Comparar carpetas", "Compare folders"), a.label(L.t("Qué le falta a cada una", "What each one is missing"), 11.5f, Pal.sub, lines = 2)) { Compare.start(a) },
             tile("dual", 0xFF14B8A6.toInt(), L.t("Doble panel", "Dual pane"), a.label(L.t("Dos carpetas a la vez", "Two folders at once"), 11.5f, Pal.sub, lines = 2)) { a.push(DualScreen(a, Storage.root, File(Storage.root, "Download").let { if (it.isDirectory) it else Storage.root })) },
@@ -538,7 +544,8 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         if (favs.isEmpty()) return
         favBox.addView(section(L.t("Favoritos", "Favorites")))
         val card = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
-        for (f in favs) {
+        if (favs.size > 4) card.addView(a.label(L.t("Ver los ${favs.size} favoritos", "See all ${favs.size} favorites"), 14.5f, Pal.accent, true).apply { setPadding(16.dp, 12.dp, 16.dp, 12.dp); background = ripple(null, 16f); setOnClickListener { a.push(FavsScreen.make(a)) } })
+        for (f in favs.take(4)) {
             val r = listRow("starfill", 0xFFF5A524.toInt(), f.name.ifEmpty { f.absolutePath }, a.label(f.absolutePath.removePrefix(Storage.root.absolutePath).ifEmpty { "/" }, 12f, Pal.sub, lines = 1)) {
                 Open.smart(a, f)
             }

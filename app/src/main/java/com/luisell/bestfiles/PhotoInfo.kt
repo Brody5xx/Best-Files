@@ -85,6 +85,8 @@ object PhotoDetails {
     private val dateFmt get() = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.FULL, java.text.DateFormat.SHORT, if (L.es) Locale("es") else Locale.US)
 
     fun show(a: android.app.Activity, f: File, changed: () -> Unit = {}) {
+        // sin este permiso, Android esconde dónde se tomó la foto
+        if (!MediaLocation.has(a)) MediaLocation.ask(a)
         val col = a.vbox()
         val pi = PhotoInfo.read(f)
         fun section(icon: String, t: String) {
@@ -119,7 +121,7 @@ object PhotoDetails {
         section("pin", L.t("Dónde", "Where"))
         val lat = pi?.lat; val lon = pi?.lon
         if (lat == null || lon == null) {
-            row(L.t("Lugar", "Place"), L.t("Esta foto no tiene ubicación guardada", "This photo has no location saved"))
+            row(L.t("Lugar", "Place"), if (!MediaLocation.has(a)) L.t("Dale permiso a Best Files para ver la ubicación de tus fotos y vuelve a abrir esto", "Allow Best Files to see your photos' location and open this again") else L.t("Esta foto no tiene ubicación guardada", "This photo has no location saved"))
         } else {
             val place = a.label(L.t("Buscando el lugar...", "Finding the place..."), 14.5f, Pal.text, true)
             col.addView(place, lp(MATCH, WRAP).m(t = 4.dp))

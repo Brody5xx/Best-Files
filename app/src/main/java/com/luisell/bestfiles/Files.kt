@@ -817,13 +817,15 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         org += A("copy", L.t("Copiar a...", "Copy to..."), Pal.text) { FolderPicker.pick(a, L.t("Copiar a", "Copy to"), dir) { d -> exitSelection(); transfer(fs, d, false) } }
         org += A("move", L.t("Mover a...", "Move to..."), Pal.text) { FolderPicker.pick(a, L.t("Mover a", "Move to"), dir) { d -> exitSelection(); transfer(fs, d, true) } }
         val allFav = sel.all { Favs.has(it.file) }
-        org += A(if (allFav) "starfill" else "star", if (allFav) L.t("Quitar marcador", "Remove bookmark") else L.t("Agregar marcador", "Add bookmark"), Pal.text, done {
+        org += A(if (allFav) "starfill" else "star", if (allFav) L.t("Quitar de favoritos", "Remove from favorites") else L.t("Agregar a favoritos", "Add to favorites"), Pal.text, done {
             fs.forEach { if (allFav) Favs.remove(it) else Favs.add(it) }
-            Snack.show(view, if (allFav) L.t("Quitado de favoritos", "Removed from favorites") else L.t("En favoritos (pantalla de inicio)", "In favorites (home screen)"))
+            adapter.notifyDataSetChanged()
+            Snack.show(view, if (allFav) L.t("Quitado de favoritos", "Removed from favorites") else L.t("En favoritos, con su estrella", "In favorites, with its star"), L.t("Ver", "View")) { a.push(FavsScreen.make(a)) }
         })
         val allPin = sel.all { Pins.has(it.file) }
         if (isFolder) org += A("up", if (allPin) L.t("Quitar prioridad", "Remove priority") else L.t("Prioridad (arriba)", "Priority (on top)"), Pal.text, done { Pins.toggle(fs); refreshSorted() })
         if (sel.size > 1 && !isTrash) org += A("edit", L.t("Renombrar varios", "Batch rename"), Pal.text, done { MediaTools.batchRename(a, fs, view) { refresh() } })
+        if (!isTrash) org += A("palette", L.t("Color", "Color"), Pal.text, done { Tags.quick(a, fs) { adapter.notifyDataSetChanged() } })
         if (!isTrash) org += A("tag", L.t("Etiqueta y nota", "Tag and note"), Pal.text, done { Tags.edit(a, fs) { adapter.notifyDataSetChanged() } })
         if (isVault) org += A("download", L.t("Sacar de la bóveda", "Out of the vault"), Pal.text, done { transfer(fs, File(Storage.root, "Download").apply { mkdirs() }, true) })
         else org += A("lock", L.t("A la bóveda", "To the vault"), Pal.text, done { Vault.moveIn(a, fs) { err -> refresh(); if (err == null) Snack.show(view, L.t("Guardado en la bóveda", "Moved to the vault"), L.t("Abrir", "Open")) { Vault.open(a) } } })
@@ -841,6 +843,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         else if (locked.isEmpty() && sel.none { it.isDir }) pack += A("lock", L.t("Cifrar", "Encrypt"), Pal.text) { encryptDialog(fs) }
         if (sel.any { it.kind == Kind.IMAGE || it.kind == Kind.VIDEO }) pack += A("shrink", L.t("Reducir tamaño", "Reduce size"), Pal.text, done { MediaTools.compress(a, sel.filter { it.kind == Kind.IMAGE || it.kind == Kind.VIDEO }.map { it.file }, view) { refresh() } })
         if (sel.all { it.kind == Kind.IMAGE }) pack += A("pdf", L.t("Fotos a PDF", "Photos to PDF"), Pal.text, done { MediaTools.photosToPdf(a, fs, view) { refresh() } })
+        if (sel.all { DocPdf.can(it.file) }) pack += A("pdf", L.t("Convertir a PDF", "Convert to PDF"), Pal.text, done { DocPdf.run(a, fs, view) { refresh() } })
         if (sel.any { !it.isDir && (Convert.isImage(it.file) || Convert.isVideo(it.file)) }) pack += A("refresh", L.t("Convertir", "Convert"), Pal.text, done { Convert.menu(a, fs.filter { it.isFile }, view) { refresh() } })
 
         // Información

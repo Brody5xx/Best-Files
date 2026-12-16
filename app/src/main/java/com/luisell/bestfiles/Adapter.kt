@@ -99,13 +99,17 @@ class FileAdapter(
         val it = items[position]
         h.name.text = it.name
         val tag = Tags.get(it.path)
-        if (tag != null && tag.color >= 0) { h.name.setCompoundDrawablesRelativeWithIntrinsicBounds(Tags.dot(tag.color), null, null, null); h.name.compoundDrawablePadding = 7.dp }
-        else h.name.setCompoundDrawablesRelative(null, null, null, null)
+        val tagColor = if (tag != null && tag.color >= 0) Tags.COLORS.getOrNull(tag.color) else null
+        // estrella al final si es favorito; puntito de color al principio (en carpetas el color va en la carpeta misma)
+        val star = if (Favs.has(it.file)) Ic("starfill", 0xFFF5A524.toInt()).apply { setBounds(0, 0, 16.dp, 16.dp) } else null
+        val dot = if (tagColor != null && !it.isDir) Tags.dot(tag!!.color).apply { setBounds(0, 0, 10.dp, 10.dp) } else null
+        h.name.setCompoundDrawables(dot, null, star, null); h.name.compoundDrawablePadding = 7.dp
         val base = subText?.invoke(it) ?: defaultSub(it)
         h.sub?.text = if (tag != null && tag.note.isNotBlank()) tag.note.replace('\n', ' ') + "  ·  " + base else base
         val k = it.kind
-        h.icon.setImageDrawable(Ic(if (k == Kind.FOLDER) "folderfill" else k.icon, k.color))
-        h.thumbBox.background = round(if (k == Kind.FOLDER) (k.color and 0x00FFFFFF or 0x26000000) else (k.color and 0x00FFFFFF or 0x1F000000), if (grid) 16f else 14f)
+        val ic = if (k == Kind.FOLDER && tagColor != null) tagColor else k.color
+        h.icon.setImageDrawable(Ic(if (k == Kind.FOLDER) "folderfill" else k.icon, ic))
+        h.thumbBox.background = round(if (k == Kind.FOLDER) (ic and 0x00FFFFFF or 0x26000000) else (k.color and 0x00FFFFFF or 0x1F000000), if (grid) 16f else 14f)
         h.thumb.setImageDrawable(null); h.thumb.tag = null
         h.thumb.scaleType = if (k == Kind.APK) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
         h.thumb.setPadding(if (k == Kind.APK) 6.dp else 0, if (k == Kind.APK) 6.dp else 0, if (k == Kind.APK) 6.dp else 0, if (k == Kind.APK) 6.dp else 0)
