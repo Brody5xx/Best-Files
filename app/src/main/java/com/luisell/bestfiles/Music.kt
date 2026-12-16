@@ -270,6 +270,7 @@ class MusicScreen(a: MainActivity, private val title: String? = null, private va
         bar.addView(a.iconBtn("back") { a.onBackPressed() })
         val tc = a.vbox(); tc.addView(a.label(title ?: L.t("Música", "Music"), 20f, Pal.text, true, 1), lp(MATCH, WRAP)); tc.addView(sub, lp(MATCH, WRAP).m(t = 3.dp))
         bar.addView(tc, lp(0, WRAP, 1f).m(l = 4.dp))
+        if (fixed == null) bar.addView(a.iconBtn("sort") { SortPick.show(a, "music", listOf(SortPick.Opt("text", "Título", "Title"), SortPick.Opt("user", "Artista", "Artist"), SortPick.Opt("audio", "Álbum", "Album"), SortPick.Opt("clock", "Duración", "Length", true), SortPick.DATE, SortPick.SIZE)) { build() } })
         bar.addView(a.iconBtn("shuffle") { val q = rows.filterIsInstance<Song>().ifEmpty { songs }; if (q.isNotEmpty()) { Player.shuffle = true; Player.play(a, q, q.indices.random()); a.push(NowPlayingScreen(a)) } })
         outer.addView(bar, lp(MATCH, WRAP))
         if (fixed == null) {
@@ -334,8 +335,9 @@ class MusicScreen(a: MainActivity, private val title: String? = null, private va
     private fun nrm(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
     private val shownSongs: List<Song> get() {
         val w = nrm(query).split(' ').filter { it.isNotBlank() }
-        if (w.isEmpty()) return songs
-        return songs.filter { s -> val t = nrm(s.title + " " + s.artist + " " + s.album + " " + s.file.name); w.all { t.contains(it) } }
+        val all = SortPick.sort("music", songs, listOf(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }, compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist }, compareBy(String.CASE_INSENSITIVE_ORDER) { it.album }, compareBy { it.ms }, compareBy { it.file.lastModified() }, compareBy { it.file.length() }))
+        if (w.isEmpty()) return all
+        return all.filter { s -> val t = nrm(s.title + " " + s.artist + " " + s.album + " " + s.file.name); w.all { t.contains(it) } }
     }
 
     private fun build() {

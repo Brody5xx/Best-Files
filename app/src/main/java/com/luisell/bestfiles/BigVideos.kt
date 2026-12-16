@@ -31,6 +31,7 @@ class BigVideosScreen(a: MainActivity) : Screen(a) {
         val bar = a.hbox().apply { setPadding(6.dp, 6.dp, 6.dp, 6.dp); minimumHeight = 60.dp }
         bar.addView(a.iconBtn("back") { a.onBackPressed() })
         bar.addView(a.label(L.t("Videos grandes", "Big videos"), 20f, Pal.text, true, 1), lp(0, WRAP, 1f).m(l = 4.dp))
+        bar.addView(a.iconBtn("sort") { SortPick.show(a, "bigvid", listOf(SortPick.Opt("shrink", "Lo que se ahorra", "Space saved", true), SortPick.SIZE, SortPick.Opt("clock", "Duración", "Length", true), SortPick.DATE, SortPick.NAME), 0, true) { items = sortV(items); paint() } })
         outer.addView(bar, lp(MATCH, WRAP))
         val col = a.vbox().apply { setPadding(16.dp, 0, 16.dp, 110.dp) }
         val head = a.vbox().apply {
@@ -65,10 +66,12 @@ class BigVideosScreen(a: MainActivity) : Screen(a) {
                     }
                 }
             } catch (_: Exception) {}
-            items = out.sortedByDescending { it.saves }
+            items = sortV(out)
             Ops.main.post { paint() }
         }
     }
+
+    private fun sortV(l: List<V>) = SortPick.sort("bigvid", l, listOf(compareBy { it.saves }, compareBy { it.size }, compareBy { it.dur }, compareBy { it.file.lastModified() }, compareBy(String.CASE_INSENSITIVE_ORDER) { it.file.name }), 0, true)
 
     private fun paint() {
         list.removeAllViews()

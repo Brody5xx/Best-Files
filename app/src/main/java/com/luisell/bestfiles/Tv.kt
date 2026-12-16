@@ -900,6 +900,7 @@ class TvAppsScreen(a: MainActivity) : Screen(a) {
         bar.addView(a.iconBtn("back") { a.onBackPressed() })
         val tc = a.vbox(); tc.addView(a.label(L.t("Apps de la TV", "TV apps"), 20f, Pal.text, true), lp(MATCH, WRAP)); tc.addView(sub, lp(MATCH, WRAP).m(t = 3.dp))
         bar.addView(tc, lp(0, WRAP, 1f).m(l = 4.dp))
+        bar.addView(a.iconBtn("sort") { SortPick.show(a, "tvapps", listOf(SortPick.NAME, SortPick.Opt("apk", "Nombre interno", "Package name"), SortPick.Opt("clock", "Fecha de instalación", "Install date", true))) { load() } })
         bar.addView(a.iconBtn("more") { v -> PopMenu.show(v, listOf(
             PopMenu.Item("download", L.t("Copia de seguridad de todas", "Back up all")) {
                 Ops.io.execute {
@@ -948,7 +949,15 @@ class TvAppsScreen(a: MainActivity) : Screen(a) {
             val r = try {
                 val all = Adb.sh("pm list packages ${if (system) "" else "-3"}").lines().mapNotNull { it.trim().removePrefix("package:").ifEmpty { null } }
                 val disabled = Adb.sh("pm list packages -d").lines().map { it.trim().removePrefix("package:") }.toSet()
-                Result.success(all.sortedBy { nice(it).lowercase() } to disabled)
+                val inst = if (SortPick.by("tvapps") == 2) try {
+                    // fecha de instalación de cada app (una sola consulta)
+                    val m = HashMap<String, String>(); var cur: String? = null
+                    Adb.sh("dumpsys package packages | grep -E '^  Package \\[|firstInstallTime'").lines().forEach { l ->
+                        Regex("Package \\[([^\\]]+)\\]").find(l)?.let { cur = it.groupValues[1] }
+                        if (l.contains("firstInstallTime=")) cur?.let { m[it] = l.substringAfter("firstInstallTime=").trim() }
+                    }; m
+                } catch (_: Exception) { emptyMap<String, String>() } else emptyMap()
+                Result.success(SortPick.sort("tvapps", all, listOf(compareBy { nice(it).lowercase() }, compareBy { it }, compareBy { inst[it] ?: "" })) to disabled)
             } catch (e: Exception) { Result.failure(e) }
             Ops.main.post {
                 spin.visibility = View.GONE

@@ -34,7 +34,7 @@ class DragSelect(
     }
 
     /** Lo llama el "mantener presionado" que empieza la selección: si el dedo sigue y se mueve, marca */
-    fun armFrom(pos: Int) { armed = true; start(pos, true) }
+    fun armFrom(pos: Int) { if (pos < 0) return; armed = true; start(pos, true) }
 
     private fun start(pos: Int, tgt: Boolean) {
         val n = rv.adapter?.itemCount ?: 0
@@ -72,7 +72,7 @@ class DragSelect(
 
     override fun onInterceptTouchEvent(r: RecyclerView, e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; downPos = posAt(e.x, e.y); decided = false; if (!armed) active = false }
+            MotionEvent.ACTION_DOWN -> { if (armed && !active) armed = false; downX = e.x; downY = e.y; downPos = posAt(e.x, e.y); decided = false; if (!armed) active = false }
             MotionEvent.ACTION_MOVE -> {
                 if (armed && active) return true
                 if (!selecting() || decided || downPos < 0) return false

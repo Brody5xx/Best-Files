@@ -93,6 +93,7 @@ class GalleryScreen(a: MainActivity, private val album: File? = null) : Screen(a
         bar.addView(a.iconBtn("back") { a.onBackPressed() })
         val tc = a.vbox(); tc.addView(a.label(album?.name ?: L.t("Galería", "Gallery"), 20f, Pal.text, true, 1), lp(MATCH, WRAP)); tc.addView(sub, lp(MATCH, WRAP).m(t = 3.dp))
         bar.addView(tc, lp(0, WRAP, 1f).m(l = 4.dp))
+        bar.addView(a.iconBtn("sort") { SortPick.show(a, "gal", listOf(SortPick.DATE, SortPick.NAME, SortPick.SIZE, SortPick.TYPE), 0, true) { build(); rv.scrollToPosition(0) } })
         bar.addView(a.iconBtn("search") { a.push(PhotoSearchScreen(a)) })
         if (album != null) bar.addView(a.iconBtn("folder") { a.push(FilesScreen(a, Mode.Folder(album))) })
         outer.addView(bar, lp(MATCH, WRAP))
@@ -200,13 +201,18 @@ class GalleryScreen(a: MainActivity, private val album: File? = null) : Screen(a
     private fun build() {
         rows.clear()
         val w = nrm(query).split(' ').filter { it.isNotBlank() }
-        val photos = if (w.isEmpty()) photos else photos.filter { p -> val t = nrm(p.name + " " + (p.file.parentFile?.name ?: "")); w.all { t.contains(it) } }
+        val found = if (w.isEmpty()) photos else photos.filter { p -> val t = nrm(p.name + " " + (p.file.parentFile?.name ?: "")); w.all { t.contains(it) } }
+        val by = SortPick.by("gal", 0); val desc = SortPick.desc("gal", true)
         if (showAlbums) {
-            photos.groupBy { it.file.parentFile }.entries.filter { it.key != null }.sortedByDescending { it.value.first().modified }
-                .forEach { (d, l) -> rows.add(Row.Album(d!!, l.first(), l.size)) }
+            val groups = found.groupBy { it.file.parentFile }.entries.filter { it.key != null }.map { Triple(it.key!!, it.value.maxByOrNull { p -> p.modified }!!, it.value) }
+            val c: Comparator<Triple<File, FItem, List<FItem>>> = when (by) { 1, 3 -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.first.name }; 2 -> compareBy { t -> t.third.sumOf { it.size } }; else -> compareBy { it.second.modified } }
+            groups.sortedWith(if (desc) c.reversed() else c).forEach { (d, cover, l) -> rows.add(Row.Album(d, cover, l.size)) }
         } else {
-            var last = ""
-            for (p in photos) { val h = dayLabel(p.modified); if (h != last) { rows.add(Row.Head(h)); last = h }; rows.add(Row.Pic(p)) }
+            val sorted = SortPick.sort("gal", found, listOf(compareBy { it.modified }, compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }, compareBy { it.size }, compareBy<FItem> { it.name.substringAfterLast('.', "").lowercase() }.thenBy { it.modified }), 0, true)
+            if (by == 0) {
+                var last = ""
+                for (p in sorted) { val h = dayLabel(p.modified); if (h != last) { rows.add(Row.Head(h)); last = h }; rows.add(Row.Pic(p)) }
+            } else sorted.forEach { rows.add(Row.Pic(it)) }
         }
         layout()
         adapter.notifyDataSetChanged()

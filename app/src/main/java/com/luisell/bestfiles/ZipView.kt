@@ -32,6 +32,7 @@ class ZipScreen(a: MainActivity, private val zip: File) : Screen(a) {
         bar.addView(a.iconBtn("back") { a.onBackPressed() })
         val tc = a.vbox(); tc.addView(title, lp(MATCH, WRAP)); tc.addView(sub, lp(MATCH, WRAP).m(t = 3.dp))
         bar.addView(tc, lp(0, WRAP, 1f).m(l = 4.dp))
+        bar.addView(a.iconBtn("sort") { SortPick.show(a, "zip", listOf(SortPick.NAME, SortPick.DATE, SortPick.SIZE, SortPick.TYPE)) { show(dir) } })
         bar.addView(a.iconBtn("extract") { extract(null) })
         outer.addView(bar, lp(MATCH, WRAP))
         val box = FrameLayout(a)
@@ -75,7 +76,8 @@ class ZipScreen(a: MainActivity, private val zip: File) : Screen(a) {
                 if (!items.containsKey("$name/")) items["$name/"] = FItem(File(zip.absolutePath + "/" + d + name), name, true, 0, e.time, extra = "$d$name/")
             } else items[rest] = FItem(File(zip.absolutePath + "/" + n), rest, false, maxOf(e.size, 0), e.time, extra = n)
         }
-        val l = items.values.sortedWith(compareBy<FItem> { !it.isDir }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        val c = listOf<Comparator<FItem>>(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }, compareBy { it.modified }, compareBy { it.size }, compareBy<FItem> { it.name.substringAfterLast('.', "").lowercase() }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        val l = items.values.filter { it.isDir }.let { SortPick.sort("zip", it, c) } + items.values.filter { !it.isDir }.let { SortPick.sort("zip", it, c) }
         l.filter { it.isDir }.forEach { f -> f.count = entries.count { e -> e.name.startsWith(f.extra as String) && e.name != f.extra && !e.name.removePrefix(f.extra as String).trimEnd('/').contains('/') } }
         adapter.setItems(l)
         title.text = if (d.isEmpty()) zip.name else d.trimEnd('/').substringAfterLast('/')

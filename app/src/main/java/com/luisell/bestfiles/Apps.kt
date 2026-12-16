@@ -25,7 +25,7 @@ import java.io.File
 /** Apps instaladas: abrir, copia de seguridad del APK, compartir, desinstalar */
 class AppsScreen(a: MainActivity) : Screen(a) {
     override val view = FrameLayout(a)
-    class App(val info: ApplicationInfo, val name: String, val version: String, val size: Long, val system: Boolean) {
+    class App(val info: ApplicationInfo, val name: String, val version: String, val size: Long, val system: Boolean, val installed: Long = 0, val updated: Long = 0) {
         var icon: Drawable? = null
     }
 
@@ -85,13 +85,15 @@ class AppsScreen(a: MainActivity) : Screen(a) {
                 else android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setStroke(2.dp, Pal.sub) })
             else mark.setImageDrawable(Ic("more", Pal.sub))
             r.background = ripple(if (selecting && on) round(Pal.accentSoft, 16f) else null, 16f)
-            r.setOnClickListener { if (selecting) toggle(app, h.bindingAdapterPosition) else menu(app) }
+            r.setOnClickListener { val p = h.bindingAdapterPosition; if (p < 0) return@setOnClickListener; if (selecting) toggle(app, p) else menu(app) }
             r.setOnLongClickListener {
+                val p = h.bindingAdapterPosition   // se toma ANTES de refrescar la lista
+                if (p < 0) return@setOnLongClickListener true
                 r.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                 val was = selecting
                 if (!selecting) startSel()
-                toggle(app, h.bindingAdapterPosition)
-                if (!was) drag.armFrom(h.bindingAdapterPosition)
+                toggle(app, p)
+                if (!was) drag.armFrom(p)
                 true
             }
         }
@@ -168,13 +170,19 @@ class AppsScreen(a: MainActivity) : Screen(a) {
         normalTop = bar
         selTop.addView(a.iconBtn("close") { endSel() })
         selTop.addView(selTitle, lp(0, WRAP, 1f).m(l = 8.dp))
-        selTop.addView(a.iconBtn("selall") { shown.forEach { picked.add(it.info.packageName) }; adapter.notifyDataSetChanged(); paintSel() })
+        selTop.addView(a.iconBtn("selall") {
+            // si ya están todas marcadas, se desmarcan todas (y sigues en modo selección)
+            val names = shown.map { it.info.packageName }
+            if (names.isNotEmpty() && picked.containsAll(names)) picked.removeAll(names.toSet()) else picked.addAll(names)
+            adapter.notifyDataSetChanged(); paintSel()
+        })
         outer.addView(selTop, lp(MATCH, WRAP))
         bar.addView(a.iconBtn("back") { a.onBackPressed() })
         val tc = a.vbox()
         tc.addView(a.label(L.t("Apps instaladas", "Installed apps"), 20f, Pal.text, true), lp(MATCH, WRAP))
         tc.addView(sub, lp(MATCH, WRAP).m(t = 3.dp))
         bar.addView(tc, lp(0, WRAP, 1f).m(l = 4.dp))
+        bar.addView(a.iconBtn("sort") { sortDlg() })
         bar.addView(a.iconBtn("share") { shareMany() })
         bar.addView(a.iconBtn("more") { v ->
             PopMenu.show(v, listOf(
@@ -216,7 +224,7 @@ class AppsScreen(a: MainActivity) : Screen(a) {
                 try {
                     val pi = pm.getPackageInfo(ai.packageName, 0)
                     val size = File(ai.sourceDir).length() + (ai.splitSourceDirs?.sumOf { File(it).length() } ?: 0L)
-                    App(ai, ai.loadLabel(pm).toString(), pi.versionName ?: "", size, (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 && (ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0)
+                    App(ai, ai.loadLabel(pm).toString(), pi.versionName ?: "", size, (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 && (ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0, pi.firstInstallTime, pi.lastUpdateTime)
                 } catch (_: Exception) { null }
             }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
             Ops.main.post { all.clear(); all.addAll(list); loading.visibility = View.GONE; apply(); rv.scheduleLayoutAnimation() }
@@ -225,10 +233,13 @@ class AppsScreen(a: MainActivity) : Screen(a) {
 
     private fun apply() {
         shown.clear()
-        shown.addAll(all.filter { (showSystem || !it.system) && (filter.isEmpty() || it.name.lowercase().contains(filter) || it.info.packageName.contains(filter)) })
+        shown.addAll(SortPick.sort("apps", all.filter { (showSystem || !it.system) && (filter.isEmpty() || it.name.lowercase().contains(filter) || it.info.packageName.contains(filter)) }, appCmps))
         adapter.notifyDataSetChanged()
         sub.text = L.t("${shown.size} apps  ·  ${fmtSize(shown.sumOf { it.size })}", "${shown.size} apps  ·  ${fmtSize(shown.sumOf { it.size })}")
     }
+
+    private val appCmps = listOf<Comparator<App>>(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }, compareBy { it.size }, compareBy { it.installed }, compareBy { it.updated })
+    private fun sortDlg() = SortPick.show(a, "apps", listOf(SortPick.NAME, SortPick.SIZE, SortPick.Opt("clock", "Fecha de instalación", "Install date", true), SortPick.Opt("refresh", "Última actualización", "Last update", true))) { apply(); rv.scrollToPosition(0); rv.scheduleLayoutAnimation() }
 
     private fun backupDir() = File(Storage.root, "Best Files/Apps")
 
