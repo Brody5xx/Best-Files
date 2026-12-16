@@ -165,7 +165,14 @@ object Thumbs {
         if (o.outWidth <= 0) return null
         var s = 1
         while (o.outWidth / (s * 2) >= w && o.outHeight / (s * 2) >= h) s *= 2
-        val bm = BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = s }) ?: return null
+        // límite de seguridad: las fotos de 50 o 200 megapíxeles no caben en memoria completas (la app se cerraba)
+        while (o.outWidth / s > 4096 || o.outHeight / s > 4096 || (o.outWidth / s).toLong() * (o.outHeight / s) > 13_000_000L) s *= 2
+        var bm: Bitmap? = null
+        // si aun así falta memoria, se prueba más pequeña
+        while (bm == null && s <= 64) {
+            bm = try { BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = s }) ?: return null } catch (_: OutOfMemoryError) { System.gc(); s *= 2; null }
+        }
+        if (bm == null) return null
         val rot = try {
             when (ExifInterface(f.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
                 ExifInterface.ORIENTATION_ROTATE_90 -> 90f
@@ -175,7 +182,9 @@ object Thumbs {
             }
         } catch (_: Exception) { 0f }
         if (rot == 0f) return bm
-        return Bitmap.createBitmap(bm, 0, 0, bm.width, bm.height, Matrix().apply { postRotate(rot) }, true)
+        return try {
+            Bitmap.createBitmap(bm, 0, 0, bm.width, bm.height, Matrix().apply { postRotate(rot) }, true).also { if (it !== bm) bm.recycle() }
+        } catch (_: OutOfMemoryError) { bm }
     }
 }
 

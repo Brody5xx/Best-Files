@@ -108,7 +108,7 @@ object Convert {
         val outs = ArrayList<File>(); val bad = ArrayList<String>()
         Ops.run(a, L.t("Convirtiendo a ", "Converting to ") + t.ext.uppercase(), { job ->
             job.total = imgs.size.toLong()
-            for (f in imgs) { job.check(); job.current = f.name; try { outs += image(f, t) } catch (e: Exception) { bad += f.name }; job.done++ }
+            for (f in imgs) { job.check(); job.current = f.name; try { outs += image(f, t) } catch (e: Cancelled) { throw e } catch (e: Throwable) { bad += f.name }; job.done++ }
         }) { _ ->
             Ops.scan(a, outs); done()
             Snack.show(root as android.view.ViewGroup, L.t("Listo: ${outs.size} convertidas", "Done: ${outs.size} converted") + if (bad.isNotEmpty()) L.t(". No se pudo: ", ". Failed: ") + bad.joinToString(", ") else "",
