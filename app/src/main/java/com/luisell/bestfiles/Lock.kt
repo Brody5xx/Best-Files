@@ -15,13 +15,36 @@ object AppLock {
         get() = Prefs.sp.getBoolean("appLock", false); set(v) = Prefs.sp.edit().putBoolean("appLock", v).apply()
     @Volatile var need = true
     private var view: View? = null
+    /** Cuándo se salió de la app (para el tiempo de espera) */
+    @Volatile private var leftAt = 0L
 
-    fun check(a: MainActivity) {
+    /** Segundos de espera antes de volver a pedir el PIN (0 = enseguida) */
+    var delay: Int
+        get() = Prefs.sp.getInt("appLockDelay", 0); set(v) = Prefs.sp.edit().putInt("appLockDelay", v).apply()
+    val delays = listOf(0, 60, 300, 900)
+    fun delayName(s: Int) = when (s) { 0 -> L.t("Enseguida", "Right away"); 60 -> L.t("Después de 1 minuto", "After 1 minute"); 300 -> L.t("Después de 5 minutos", "After 5 minutes"); else -> L.t("Después de 15 minutos", "After 15 minutes") }
+
+    /** Al salir de la app (botón de inicio, otra app) */
+    fun left() { if (!need) leftAt = System.currentTimeMillis(); need = true }
+    /** Al apagar la pantalla: se bloquea siempre, sin esperar */
+    fun screenOff() { leftAt = 0L; need = true }
+
+    private var owner: java.lang.ref.WeakReference<android.app.Activity>? = null
+
+    fun check(a: android.app.Activity) {
+        hideRecents(a)
+        // si el candado quedó en otra pantalla (por ejemplo, cerraste el visor con "atrás"), se pone en esta
+        if (view != null && owner?.get() !== a) view = null
         if (!on || !Vault.hasPin() || !need || view != null) return
+        // todavía dentro del tiempo de espera: no se pide
+        if (leftAt > 0 && delay > 0 && System.currentTimeMillis() - leftAt < delay * 1000L) { need = false; return }
         show(a)
     }
 
-    private fun show(a: MainActivity) {
+    /** Con el bloqueo encendido, la vista en "apps recientes" no muestra tus archivos (las capturas de pantalla siguen funcionando) */
+    fun hideRecents(a: android.app.Activity) { if (android.os.Build.VERSION.SDK_INT >= 33) a.setRecentsScreenshotEnabled(!on) }
+
+    private fun show(a: android.app.Activity) {
         val root = FrameLayout(a).apply {
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Pal.accent, Pal.accent2))
             isClickable = true; isFocusable = true
@@ -81,7 +104,7 @@ object AppLock {
         col.addView(grid, lp(MATCH, WRAP))
         root.addView(android.widget.ScrollView(a).apply { addView(col); isFillViewport = true }, FrameLayout.LayoutParams(MATCH, MATCH))
         a.addContentView(root, ViewGroup.LayoutParams(MATCH, MATCH))
-        view = root
+        view = root; owner = java.lang.ref.WeakReference(a)
         paintDots()
         logo.scaleX = 0.6f; logo.scaleY = 0.6f; logo.animate().scaleX(1f).scaleY(1f).setDuration(450).setInterpolator(android.view.animation.OvershootInterpolator(2f)).start()
         if (finger) root.postDelayed({ Vault.finger(a) { unlock() } }, 400)

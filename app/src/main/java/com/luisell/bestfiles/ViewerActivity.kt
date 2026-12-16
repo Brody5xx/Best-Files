@@ -45,7 +45,11 @@ import kotlin.math.abs
 /** Visor: fotos, videos, música, PDF y texto dentro de la app */
 class ViewerActivity : Activity() {
     companion object {
-        fun open(a: Activity, f: File, edit: Boolean = false, name: String? = null) {
+        /** Lista para deslizar (por ejemplo, las fotos de un lugar del mapa); si no, se usan las de la carpeta */
+        @Volatile var pendingList: List<File>? = null
+
+        fun open(a: Activity, f: File, edit: Boolean = false, name: String? = null, list: List<File>? = null) {
+            pendingList = list
             a.startActivity(Intent(a, ViewerActivity::class.java).putExtra("path", f.absolutePath).putExtra("edit", edit).putExtra("name", name))
             @Suppress("DEPRECATION") a.overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
         }
@@ -84,7 +88,12 @@ class ViewerActivity : Activity() {
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         setContentView(root)
         val kind = kindOf(fname, false)
-        if ((kind == Kind.IMAGE || kind == Kind.AUDIO) && !readOnly) {
+        val given = pendingList?.takeIf { l -> l.any { it.absolutePath == file.absolutePath } }
+        pendingList = null
+        if (given != null && !readOnly) {
+            siblings = given.filter { kindOf(it.name, false) == kind }
+            index = siblings.indexOfFirst { it.absolutePath == file.absolutePath }.coerceAtLeast(0)
+        } else if ((kind == Kind.IMAGE || kind == Kind.AUDIO) && !readOnly) {
             siblings = (file.parentFile?.listFiles() ?: emptyArray())
                 .filter { it.isFile && kindOf(it.name, false) == kind && (Prefs.hidden || !it.name.startsWith(".")) }
                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
@@ -533,12 +542,9 @@ class ViewerActivity : Activity() {
         Dlg(this).title(L.t("Detalles", "Details")).scrollable(col).btn(L.t("Cerrar", "Close")).show()
     }
 
-    override fun onUserLeaveHint() { super.onUserLeaveHint(); AppLock.need = true; Vault.unlocked = false }
-
-    override fun onResume() {
-        super.onResume()
-        if (AppLock.on && AppLock.need) finish()
-    }
+    override fun onUserLeaveHint() { super.onUserLeaveHint(); AppLock.left(); Vault.unlocked = false }
+    // al volver se pide el PIN aquí mismo (antes se cerraba el archivo); así sigues donde estabas
+    override fun onResume() { super.onResume(); AppLock.check(this) }
 
     override fun onPause() { super.onPause(); if (isFinishing) player?.pause(); video?.pause() }
 

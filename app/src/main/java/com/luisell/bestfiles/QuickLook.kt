@@ -244,27 +244,29 @@ class QuickLook(private val a: MainActivity, list0: List<FItem>, idx0: Int, priv
         val rv = androidx.recyclerview.widget.RecyclerView(a)
         rv.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(a)
         rv.setPadding(0, 6.dp, 0, 6.dp); rv.clipToPadding = false
-        rv.adapter = object : androidx.recyclerview.widget.RecyclerView.Adapter<androidx.recyclerview.widget.RecyclerView.ViewHolder>() {
+        class KidVH(v: View, val box: FrameLayout, val ic: ImageView, val th: ImageView, val n: TextView, val s: TextView) : androidx.recyclerview.widget.RecyclerView.ViewHolder(v)
+        rv.adapter = object : androidx.recyclerview.widget.RecyclerView.Adapter<KidVH>() {
             override fun getItemCount() = kids.size
-            override fun onCreateViewHolder(p: ViewGroup, t: Int): androidx.recyclerview.widget.RecyclerView.ViewHolder {
-                val r = a.hbox().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(12.dp, 7.dp, 12.dp, 7.dp); background = ripple(null, 12f); layoutParams = ViewGroup.LayoutParams(MATCH, WRAP) }
-                val box = FrameLayout(a).apply { tag = "box" }
-                box.addView(ImageView(a).apply { tag = "ic" }, FrameLayout.LayoutParams(20.dp, 20.dp, Gravity.CENTER))
-                box.addView(ImageView(a).apply { tag = "th"; scaleType = ImageView.ScaleType.CENTER_CROP }, FrameLayout.LayoutParams(MATCH, MATCH))
+            override fun onCreateViewHolder(p: ViewGroup, t: Int): KidVH {
+                val r = a.hbox().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(12.dp, 7.dp, 12.dp, 7.dp); background = ripple(null, 12f); layoutParams = androidx.recyclerview.widget.RecyclerView.LayoutParams(MATCH, WRAP) }
+                val box = FrameLayout(a)
+                val ic = ImageView(a); box.addView(ic, FrameLayout.LayoutParams(20.dp, 20.dp, Gravity.CENTER))
+                val th = ImageView(a).apply { scaleType = ImageView.ScaleType.CENTER_CROP }; box.addView(th, FrameLayout.LayoutParams(MATCH, MATCH))
                 r.addView(box, lp(36.dp, 36.dp).m(r = 12.dp))
-                val c = a.vbox(); c.addView(a.label("", 14.5f, Pal.text, lines = 1).apply { tag = "n" }); c.addView(a.label("", 11.5f, Pal.sub, lines = 1).apply { tag = "s" })
+                val n = a.label("", 14.5f, Pal.text, lines = 1); val s = a.label("", 11.5f, Pal.sub, lines = 1)
+                val c = a.vbox(); c.addView(n); c.addView(s)
                 r.addView(c, lp(0, WRAP, 1f))
                 r.addView(ImageView(a).apply { setImageDrawable(Ic("chev", Pal.sub)) }, lp(16.dp, 16.dp))
-                return object : androidx.recyclerview.widget.RecyclerView.ViewHolder(r) {}
+                return KidVH(r, box, ic, th, n, s)
             }
-            override fun onBindViewHolder(h: androidx.recyclerview.widget.RecyclerView.ViewHolder, i: Int) {
+            override fun onBindViewHolder(h: KidVH, i: Int) {
                 val it = kids[i]; val v = h.itemView; val k = it.kind
-                val box = v.findViewWithTag<FrameLayout>("box"); box.background = round(k.color and 0x00FFFFFF or 0x24000000, 10f); box.clipToOutline = true; box.outlineProvider = RoundOutline(10f.dp)
-                v.findViewWithTag<ImageView>("ic").setImageDrawable(Ic(if (it.isDir) "folderfill" else k.icon, k.color))
-                val th = v.findViewWithTag<ImageView>("th"); th.setImageDrawable(null)
+                val box = h.box; box.background = round(k.color and 0x00FFFFFF or 0x24000000, 10f); box.clipToOutline = true; box.outlineProvider = RoundOutline(10f.dp)
+                h.ic.setImageDrawable(Ic(if (it.isDir) "folderfill" else k.icon, k.color))
+                val th = h.th; th.setImageDrawable(null)
                 if (Thumbs.has(k)) Thumbs.load(th, it.file, k, 96) {}
-                v.findViewWithTag<TextView>("n").text = it.name
-                val s = v.findViewWithTag<TextView>("s")
+                h.n.text = it.name
+                val s = h.s
                 if (it.isDir) {
                     val n = it.file.list()?.size ?: 0
                     s.text = fmtItems(n) + "  ·  " + (FolderSize.cached(it.file)?.let { z -> fmtSize(z) } ?: "…")

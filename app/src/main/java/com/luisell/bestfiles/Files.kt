@@ -527,7 +527,9 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
     private fun openFile(it: FItem) {
         when (it.kind) {
             Kind.LOCKED -> decryptDialog(listOf(it.file))
-            Kind.IMAGE, Kind.VIDEO, Kind.AUDIO, Kind.PDF, Kind.TEXT -> ViewerActivity.open(a, it.file)
+            // fuera de una carpeta (favoritos, un lugar del mapa, búsquedas...) se desliza entre lo que se ve en esta lista
+            Kind.IMAGE, Kind.AUDIO -> ViewerActivity.open(a, it.file, list = if (isFolder) null else adapter.items.filter { x -> x.kind == it.kind }.map { x -> x.file })
+            Kind.VIDEO, Kind.PDF, Kind.TEXT -> ViewerActivity.open(a, it.file)
             Kind.DOC, Kind.BOOK -> if (DocView.canOpen(it.name)) ViewerActivity.open(a, it.file) else Open.with(a, it.file)
             Kind.ZIP -> if (Extract.canExtract(it.name)) Dlg(ctx).title(it.name).message(fmtSize(it.size))
                 .apply { if (extOf(it.name) == "zip") option("eye", L.t("Ver contenido", "View contents")) { a.push(ZipScreen(a, it.file)) } }

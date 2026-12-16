@@ -89,7 +89,7 @@ object GeoIndex {
 
 /** Mapa (cuadritos de OpenStreetMap) que se mueve con el dedo, con las fotos encima agrupadas */
 @SuppressLint("ViewConstructor")
-class MapView(c: Context, private val onCluster: (List<GeoIndex.P>) -> Unit) : View(c) {
+class MapView(c: Context, private val onLong: (List<GeoIndex.P>) -> Unit = {}, private val onCluster: (List<GeoIndex.P>) -> Unit) : View(c) {
     var points: List<GeoIndex.P> = emptyList(); set(v) { field = v; clusters = null; invalidate() }
     private var zoom = 3.0              // zoom con decimales
     private var cx = 0.5; private var cy = 0.5   // centro (0..1 del mundo)
@@ -213,11 +213,9 @@ class MapView(c: Context, private val onCluster: (List<GeoIndex.P>) -> Unit) : V
         override fun onDown(e: MotionEvent) = true
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean { cx += dx / worldPx; cy = (cy + dy / worldPx).coerceIn(0.0, 1.0); clusters = null; invalidate(); return true }
         override fun onDoubleTap(e: MotionEvent): Boolean { zoomAt(1.0, e.x, e.y); return true }
-        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            val r = 30f * resources.displayMetrics.density
-            (clusters ?: return false).minByOrNull { Math.hypot((it.x - e.x).toDouble(), (it.y - e.y).toDouble()) }?.takeIf { Math.hypot((it.x - e.x).toDouble(), (it.y - e.y).toDouble()) < r }?.let { onCluster(it.list) }
-            return true
-        }
+        private fun at(e: MotionEvent) = (clusters ?: emptyList()).minByOrNull { Math.hypot((it.x - e.x).toDouble(), (it.y - e.y).toDouble()) }?.takeIf { Math.hypot((it.x - e.x).toDouble(), (it.y - e.y).toDouble()) < 30f * resources.displayMetrics.density }
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean { at(e)?.let { onCluster(it.list) }; return true }
+        override fun onLongPress(e: MotionEvent) { at(e)?.let { performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); onLong(it.list) } }
     })
 
     /** Acercar o alejar manteniendo quieto el punto donde están los dedos */
@@ -239,7 +237,7 @@ class MapView(c: Context, private val onCluster: (List<GeoIndex.P>) -> Unit) : V
 /** Pantalla: tus fotos en el mapa, o en lista por lugar */
 class PhotoMapScreen(a: MainActivity) : Screen(a) {
     override val view = FrameLayout(a)
-    private val map = MapView(a) { list -> showPhotos(placeOf(list), list) }
+    private val map = MapView(a, { list -> showPhotos(placeOf(list), list) }) { list -> fullScreen(list) }
     private val placesList = RecyclerView(a)
     private val status = a.label("", 13.5f, Color.WHITE, true)
     private var pts: List<GeoIndex.P> = emptyList()
@@ -322,28 +320,42 @@ class PhotoMapScreen(a: MainActivity) : Screen(a) {
         }
     }
 
-    private inner class PlaceAd(val groups: List<List<GeoIndex.P>>) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+    /** Fila de un lugar (las partes se guardan aquí; no se buscan por etiqueta, porque la miniatura usa su propia etiqueta) */
+    private class PlaceVH(v: View, val th: ImageView, val n: TextView, val s: TextView) : RecyclerView.ViewHolder(v)
+
+    private inner class PlaceAd(val groups: List<List<GeoIndex.P>>) : RecyclerView.Adapter<PlaceVH>() {
         override fun getItemCount() = groups.size
-        override fun onCreateViewHolder(p: ViewGroup, t: Int): RecyclerView.ViewHolder {
-            val r = a.hbox().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(10.dp, 10.dp, 10.dp, 10.dp); background = ripple(round(Pal.card, 18f), 18f); layoutParams = ViewGroup.MarginLayoutParams(MATCH, WRAP).apply { bottomMargin = 8.dp } }
-            r.addView(ImageView(a).apply { tag = "th"; scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; outlineProvider = RoundOutline(14f.dp); background = round(Pal.bg, 14f) }, lp(60.dp, 60.dp).m(r = 12.dp))
-            val c = a.vbox(); c.addView(a.label("", 15.5f, Pal.text, true, 2).apply { tag = "n" }); c.addView(a.label("", 12.5f, Pal.sub).apply { tag = "s" })
+        override fun onCreateViewHolder(p: ViewGroup, t: Int): PlaceVH {
+            val r = a.hbox().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(10.dp, 10.dp, 10.dp, 10.dp); background = ripple(round(Pal.card, 18f), 18f); layoutParams = RecyclerView.LayoutParams(MATCH, WRAP).apply { bottomMargin = 8.dp } }
+            val th = ImageView(a).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; outlineProvider = RoundOutline(14f.dp); background = round(Pal.bg, 14f) }
+            r.addView(th, lp(60.dp, 60.dp).m(r = 12.dp))
+            val n = a.label("", 15.5f, Pal.text, true, 2); val s = a.label("", 12.5f, Pal.sub)
+            val c = a.vbox(); c.addView(n); c.addView(s)
             r.addView(c, lp(0, WRAP, 1f))
             r.addView(ImageView(a).apply { setImageDrawable(Ic("chev", Pal.sub)) }, lp(18.dp, 18.dp))
-            return object : RecyclerView.ViewHolder(r) {}
+            return PlaceVH(r, th, n, s)
         }
-        override fun onBindViewHolder(h: RecyclerView.ViewHolder, i: Int) {
-            val g = groups[i]; val v = h.itemView
-            val th = v.findViewWithTag<ImageView>("th"); th.setImageDrawable(null)
-            Thumbs.load(th, File(g[0].path), Kind.IMAGE, 160) {}
-            v.findViewWithTag<TextView>("n").text = placeNames[key(g[0])] ?: String.format(java.util.Locale.US, "%.3f, %.3f", g[0].lat, g[0].lon)
+        override fun onBindViewHolder(h: PlaceVH, i: Int) {
+            val g = groups[i]
+            h.th.setImageDrawable(null)
+            Thumbs.load(h.th, File(g[0].path), Kind.IMAGE, 160) {}
+            h.n.text = placeNames[key(g[0])] ?: String.format(java.util.Locale.US, "%.3f, %.3f", g[0].lat, g[0].lon)
             val d1 = g.minOf { it.date }; val d2 = g.maxOf { it.date }
-            v.findViewWithTag<TextView>("s").text = L.t("${g.size} fotos", "${g.size} photos") + "  ·  " + fmtDateShort(d1) + if (fmtDateShort(d1) != fmtDateShort(d2)) " – " + fmtDateShort(d2) else ""
-            v.setOnClickListener { showPhotos(v.findViewWithTag<TextView>("n").text.toString(), g) }
+            h.s.text = L.t("${g.size} fotos", "${g.size} photos") + "  ·  " + fmtDateShort(d1) + if (fmtDateShort(d1) != fmtDateShort(d2)) " – " + fmtDateShort(d2) else ""
+            h.itemView.setOnClickListener { fullScreen(g) }
+            h.itemView.setOnLongClickListener { showPhotos(h.n.text.toString(), g); true }
         }
     }
 
     private fun fmtDateShort(t: Long) = java.text.SimpleDateFormat("d MMM yyyy", if (L.es) java.util.Locale("es") else java.util.Locale.US).format(java.util.Date(t))
+
+    /** Las fotos de un lugar en pantalla completa; deslizando pasas a la siguiente */
+    private fun fullScreen(list: List<GeoIndex.P>) {
+        val files = list.sortedByDescending { it.date }.map { File(it.path) }.filter { it.exists() }
+        if (files.isEmpty()) return
+        if (!Prefs.sp.getBoolean("mapTip", false)) { Prefs.sp.edit().putBoolean("mapTip", true).apply(); a.toast(L.t("Desliza para ver las demás. Mantén presionado un lugar para verlas en lista.", "Swipe to see the rest. Long-press a place to see them as a list.")) }
+        ViewerActivity.open(a, files[0], list = files)
+    }
 
     /** Las fotos de un lugar, en cuadrícula */
     private fun showPhotos(title: String, list: List<GeoIndex.P>) {

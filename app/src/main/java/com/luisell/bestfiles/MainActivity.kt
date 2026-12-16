@@ -146,7 +146,7 @@ class MainActivity : Activity() {
     }
 
     private val screenOff = object : android.content.BroadcastReceiver() {
-        override fun onReceive(c: Context?, i: Intent?) { Vault.unlocked = false; AppLock.need = true; FolderLock.relock() }
+        override fun onReceive(c: Context?, i: Intent?) { Vault.unlocked = false; AppLock.screenOff(); FolderLock.relock() }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -179,7 +179,7 @@ class MainActivity : Activity() {
         if (intent?.getBooleanExtra("timers", false) == true && hasAccess() && stack.lastOrNull() !is TimersScreen) push(TimersScreen(this))
     }
 
-    override fun onUserLeaveHint() { super.onUserLeaveHint(); Vault.unlocked = false; AppLock.need = true; FolderLock.relock() }
+    override fun onUserLeaveHint() { super.onUserLeaveHint(); Vault.unlocked = false; AppLock.left(); FolderLock.relock() }
 
     override fun onDestroy() { super.onDestroy(); try { unregisterReceiver(screenOff) } catch (_: Exception) {} }
 
@@ -742,6 +742,14 @@ class SettingsScreen(a: MainActivity) : Screen(a) {
             setOnCheckedChangeListener { sw, c -> if (c != AppLock.on) AppLock.toggle(a, c) { ok -> if (sw.isChecked != ok) sw.isChecked = ok; if (ok) Snack.show(view, L.t("Best Files ahora pide el PIN al abrir", "Best Files now asks for the PIN when opened")) } }
         })
         col.addView(lc, lp(MATCH, WRAP))
+        val dRow = a.label(L.t("Volver a pedirlo: ", "Ask again: ") + AppLock.delayName(AppLock.delay), 15f, Pal.accent, true).apply { setPadding(16.dp, 14.dp, 16.dp, 14.dp); background = ripple(round(Pal.card, 18f), 18f) }
+        dRow.setOnClickListener {
+            val d = Dlg(a).title(L.t("¿Cuándo vuelve a pedir el PIN?", "When should it ask again?"))
+                .message(L.t("Después de salir de la app. Si apagas la pantalla, lo pide siempre.", "After you leave the app. If you turn off the screen, it always asks."))
+            for (s2 in AppLock.delays) d.option("clock", AppLock.delayName(s2), selected = AppLock.delay == s2) { AppLock.delay = s2; dRow.text = L.t("Volver a pedirlo: ", "Ask again: ") + AppLock.delayName(s2) }
+            d.btn(L.t("Cerrar", "Close"), Pal.sub).show()
+        }
+        col.addView(dRow, lp(MATCH, WRAP).m(t = 6.dp))
 
         col.addView(head("finger", L.t("Bóveda", "Vault")))
         val vc = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }

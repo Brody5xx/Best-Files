@@ -43,6 +43,21 @@ class PruebaMapaAbrirTest {
         val va = Robolectric.buildActivity(ViewerActivity::class.java, i).setup().visible().get()
         repeat(6) { Thread.sleep(500); idle() }
         println("visor abierto sin cerrarse: ${!va.isFinishing}")
+        // pestaña "Por lugar"
+        val ms2 = PhotoMapScreen(act); act.push(ms2, false); idle()
+        org.robolectric.util.ReflectionHelpers.setField(ms2, "pts", (0 until 8).map { k -> GeoIndex.P(File(cam, "20251129_17113$k.jpg").absolutePath, 40.7 + k * 0.3, -73.6, System.currentTimeMillis()) })
+        org.robolectric.util.ReflectionHelpers.setField(ms2, "tab", 1)
+        org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(ms2, "places")
+        val pl = org.robolectric.util.ReflectionHelpers.getField<RecyclerView>(ms2, "placesList")
+        pl.visibility = View.VISIBLE
+        ms2.view.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2340, View.MeasureSpec.EXACTLY)); ms2.view.layout(0, 0, 1080, 2340)
+        repeat(4) { Thread.sleep(300); idle() }
+        println("por lugar: ${pl.adapter?.itemCount} lugares, filas dibujadas=${pl.childCount}")
+        // como en el teléfono: llegan los nombres de los lugares y la lista se actualiza (antes aquí se cerraba)
+        val names = org.robolectric.util.ReflectionHelpers.getField<HashMap<String, String>>(ms2, "placeNames")
+        for (k in 0 until 8) names[String.format(java.util.Locale.US, "%.1f,%.1f", 40.7 + k * 0.3, -73.6)] = "Lugar de prueba $k"
+        repeat(3) { pl.adapter!!.notifyDataSetChanged(); pl.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2000, View.MeasureSpec.EXACTLY)); pl.layout(0, 0, 1080, 2000); Thread.sleep(300); idle() }
+        println("con nombres: " + (0 until pl.childCount).map { ((pl.getChildAt(it) as ViewGroup).getChildAt(1) as ViewGroup).getChildAt(0).let { t -> (t as android.widget.TextView).text } })
         // foto gigante (como las de 50 megapíxeles): antes se cargaba completa y cerraba la app
         val big = File(cam, "gigante.jpg"); big.outputStream().use { Bitmap.createBitmap(8160, 6120, Bitmap.Config.RGB_565).apply { eraseColor(0xFF336699.toInt()) }.compress(Bitmap.CompressFormat.JPEG, 70, it) }
         val b = Thumbs.decodeSampled(big, 2160, 4096)!!
