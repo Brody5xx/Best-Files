@@ -52,13 +52,27 @@ class PruebaGaleriaTest {
         assertEquals(13, rv.adapter!!.itemCount) // 3 días + 10 fotos
         val bm = Bitmap.createBitmap(1080, 2340, Bitmap.Config.ARGB_8888); Canvas(bm).also { it.drawColor(Pal.bg); v.draw(it) }
         File("/tmp/capturas/182_galeria_lugar.png").outputStream().use { bm.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        // tocar la 3a foto del segundo día
+        // tocar la 3a foto del segundo día: sale el panel con opciones
         val vh = rv.findViewHolderForAdapterPosition(7)!!
         vh.itemView.performClick(); idle()
+        val dlg = org.robolectric.shadows.ShadowDialog.getLatestDialog(); val dv = dlg.window!!.decorView
+        val tx = texts(dv)
+        println("panel: ${tx.filter { it in listOf("Abrir", "Compartir", "Marcar", "Más") }}  nombre: ${tx.firstOrNull { it.endsWith(".jpg") }}")
+        assertTrue(tx.containsAll(listOf("Abrir", "Compartir", "Marcar", "Más")))
+        fun click(v: View, t: String): Boolean { if (v is TextView && v.text == t) { var x: View? = v; while (x != null && !x.hasOnClickListeners()) x = x.parent as? View; x?.performClick(); return true }; if (v is ViewGroup) for (k in 0 until v.childCount) if (click(v.getChildAt(k), t)) return true; return false }
+        click(dv, "Abrir"); idle()
         val i: Intent = shadowOf(act).nextStartedActivity
         val va = Robolectric.buildActivity(ViewerActivity::class.java, i).setup().visible().get(); idle()
         val sib = ReflectionHelpers.getField<List<File>>(va, "siblings")
         println("abrió: ${i.getStringExtra("path")?.substringAfterLast('/')}  para deslizar: ${sib.size} fotos  contador: ${texts(va.window.decorView).firstOrNull { it.contains(" / ") }}")
         assertEquals(10, sib.size)
+    
+        // Marcar: se abren como archivos, con esa foto marcada
+        vh.itemView.performClick(); idle()
+        click(org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView, "Marcar"); idle()
+        val fs = act.stack.last() as FilesScreen
+        val ad = ReflectionHelpers.getField<FileAdapter>(fs, "adapter")
+        println("Marcar -> pantalla de archivos, marcadas: ${ad.selected.size}")
+        assertEquals(1, ad.selected.size)
     }
 }

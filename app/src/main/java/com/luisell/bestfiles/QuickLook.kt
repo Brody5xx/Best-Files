@@ -78,7 +78,12 @@ class QuickLook(private val a: MainActivity, list0: List<FItem>, idx0: Int, priv
             addView(a.label(t, 13.5f, if (main) Color.WHITE else Pal.text, true).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = null }, lp(WRAP, WRAP).m(t = 4.dp))
             setOnClickListener { go() }; press()
         }
-        acts.addView(act("eye", L.t("Abrir", "Open"), true) { val f = list[idx]; d.dismiss(); if (f.isDir) a.push(FilesScreen(a, Mode.Folder(f.file))) else Open.smart(a, f.file) }, lp(0, WRAP, 1f).m(r = 3.dp))
+        acts.addView(act("eye", L.t("Abrir", "Open"), true) { val f = list[idx]; d.dismiss(); if (f.isDir) a.push(FilesScreen(a, Mode.Folder(f.file))) else {
+                // fotos y audios: se abre grande y se puede deslizar a los demás de esta lista
+                val k = kindOf(f.name, false)
+                val same = if (k == Kind.IMAGE || k == Kind.AUDIO) list.filter { !it.isDir && kindOf(it.name, false) == k }.map { it.file } else emptyList()
+                if (same.size > 1) ViewerActivity.open(a, f.file, list = same) else Open.smart(a, f.file)
+            } }, lp(0, WRAP, 1f).m(r = 3.dp))
         acts.addView(act("share", L.t("Compartir", "Share")) { Open.share(a, listOf(list[idx].file)) }, lp(0, WRAP, 1f).m(l = 3.dp, r = 3.dp))
         acts.addView(act("check", L.t("Marcar", "Select")) { val f = list[idx]; d.dismiss(); if (nested) inFolder(f, false) else select(f) }, lp(0, WRAP, 1f).m(l = 3.dp, r = 3.dp))
         acts.addView(act("more", L.t("Más", "More")) { val f = list[idx]; d.dismiss(); if (nested || more == null) inFolder(f, true) else more.invoke(f) }, lp(0, WRAP, 1f).m(l = 3.dp))

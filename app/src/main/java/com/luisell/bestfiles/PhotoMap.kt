@@ -372,30 +372,27 @@ class PhotoMapScreen(a: MainActivity) : Screen(a) {
 class PlaceGallery(a: MainActivity, private val title: String, pts: List<GeoIndex.P>) : Screen(a) {
     override val view = FrameLayout(a)
     private val sorted = pts.sortedByDescending { it.date }
-    private val files = sorted.map { File(it.path) }
+    private val files = ArrayList(sorted.map { File(it.path) })
+    private val dates = HashMap<String, Long>().apply { sorted.forEach { put(it.path, it.date) } }
     // filas: encabezado de día (String) o foto (índice en files)
     private val rows = ArrayList<Any>()
     private val grid = RecyclerView(a)
     private val cols = 3
+    private var count: TextView? = null
 
     private class PicVH(v: View, val iv: ImageView) : RecyclerView.ViewHolder(v)
     private class DayVH(val t: TextView) : RecyclerView.ViewHolder(t)
 
     init {
         view.setBackgroundColor(Pal.bg)
-        val fmtDay = java.text.SimpleDateFormat("EEEE d 'de' MMMM 'de' yyyy".takeIf { L.es } ?: "EEEE, MMMM d, yyyy", if (L.es) java.util.Locale("es") else java.util.Locale.US)
-        var last = ""
-        sorted.forEachIndexed { i, p ->
-            val d = fmtDay.format(java.util.Date(p.date)).replaceFirstChar { it.uppercase() }
-            if (d != last) { rows += d; last = d }
-            rows += i
-        }
+        rebuild()
         val col = a.vbox()
         val bar = a.hbox().apply { setPadding(6.dp, 6.dp, 10.dp, 6.dp); minimumHeight = 60.dp; gravity = Gravity.CENTER_VERTICAL }
         bar.addView(a.iconBtn("back") { a.onBackPressed() })
         val tt = a.vbox()
         tt.addView(FitTitle(a, title, 19f).apply { setTextColor(Pal.text); typeface = android.graphics.Typeface.DEFAULT_BOLD })
-        tt.addView(a.label(if (files.size == 1) L.t("1 foto", "1 photo") else L.t("${files.size} fotos", "${files.size} photos"), 13f, Pal.sub))
+        count = a.label(if (files.size == 1) L.t("1 foto", "1 photo") else L.t("${files.size} fotos", "${files.size} photos"), 13f, Pal.sub)
+        tt.addView(count)
         bar.addView(tt, lp(0, WRAP, 1f).m(l = 4.dp))
         bar.addView(a.iconBtn("play") { open(0) })
         col.addView(bar, lp(MATCH, WRAP))
@@ -424,13 +421,50 @@ class PlaceGallery(a: MainActivity, private val title: String, pts: List<GeoInde
                 h as PicVH; val i = r as Int
                 h.iv.setImageDrawable(null); h.iv.alpha = 0f
                 Thumbs.load(h.iv, files[i], Kind.IMAGE, 360) { h.iv.animate().alpha(1f).setDuration(220).start() }
-                h.itemView.setOnClickListener { open(i) }
+                h.itemView.setOnClickListener { quick(i) }
                 h.itemView.scaleX = 0.92f; h.itemView.scaleY = 0.92f
                 h.itemView.animate().scaleX(1f).scaleY(1f).setDuration(260).setStartDelay((minOf(p, 15) * 18).toLong()).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
             }
         }
         col.addView(grid, lp(MATCH, 0, 1f))
         view.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
+    }
+
+    private fun rebuild() {
+        rows.clear()
+        val fmtDay = java.text.SimpleDateFormat("EEEE d 'de' MMMM 'de' yyyy".takeIf { L.es } ?: "EEEE, MMMM d, yyyy", if (L.es) java.util.Locale("es") else java.util.Locale.US)
+        var last = ""
+        files.forEachIndexed { i, f ->
+            val d = fmtDay.format(java.util.Date(dates[f.path] ?: f.lastModified())).replaceFirstChar { it.uppercase() }
+            if (d != last) { rows += d; last = d }
+            rows += i
+        }
+        count?.text = if (files.size == 1) L.t("1 foto", "1 photo") else L.t("${files.size} fotos", "${files.size} photos")
+    }
+
+    /** Tocar una foto: el panel con sus opciones (Abrir, Compartir, Marcar, Más), como en las carpetas */
+    private fun quick(i: Int) {
+        val items = files.filter { it.exists() }.map { FItem(it) }
+        val p = items.indexOfFirst { it.path == files[i].absolutePath }
+        if (p < 0) return
+        view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+        QuickLook(a, items, p, { f -> asFiles(items, f, false) }) { f -> asFiles(items, f, true) }
+    }
+
+    /** Marcar o "Más": se abren las fotos del lugar como archivos, con esa foto marcada y todas las opciones */
+    private fun asFiles(items: List<FItem>, f: FItem, more: Boolean) {
+        val fs = FilesScreen(a, Mode.Items(title, items))
+        a.push(fs)
+        fs.view.post { fs.selectFile(f.file, more) }
+    }
+
+    /** Si al volver alguna foto se borró o se movió, se quita de la galería */
+    override fun resume() {
+        if (files.all { it.exists() }) return
+        val keep = files.filter { it.exists() }
+        if (keep.isEmpty()) { a.onBackPressed(); return }
+        files.clear(); files.addAll(keep)
+        rebuild(); grid.adapter?.notifyDataSetChanged()
     }
 
     private fun open(i: Int) {
