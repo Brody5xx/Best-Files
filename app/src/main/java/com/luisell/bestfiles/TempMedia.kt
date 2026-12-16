@@ -42,8 +42,8 @@ import java.io.File
 object TempMedia {
     enum class Type(val key: String, val icon: String, val color: Int) {
         SHOT("shot", "image", 0xFF3D7BFF.toInt()), REC("rec", "record", 0xFFE5484D.toInt()),
-        PHOTO("photo", "image", 0xFF22B07D.toInt()), VIDEO("video", "video", 0xFFF97316.toInt());
-        val title get() = when (this) { SHOT -> L.t("Captura de pantalla", "Screenshot"); REC -> L.t("Grabación de pantalla", "Screen recording"); PHOTO -> L.t("Foto de la cámara", "Camera photo"); VIDEO -> L.t("Video de la cámara", "Camera video") }
+        PHOTO("photo", "image", 0xFF22B07D.toInt()), VIDEO("video", "video", 0xFFF97316.toInt()), WA("wa", "download", 0xFF25D366.toInt());
+        val title get() = when (this) { SHOT -> L.t("Captura de pantalla", "Screenshot"); REC -> L.t("Grabación de pantalla", "Screen recording"); PHOTO -> L.t("Foto de la cámara", "Camera photo"); VIDEO -> L.t("Video de la cámara", "Camera video"); WA -> L.t("Guardado de WhatsApp", "Saved from WhatsApp") }
         var on: Boolean get() = Prefs.sp.getBoolean("tmp_$key", true); set(v) { Prefs.sp.edit().putBoolean("tmp_$key", v).apply() }
     }
 
@@ -67,11 +67,14 @@ object TempMedia {
         val screen = p.contains("/screenshots/") || n.startsWith("screenshot") || n.startsWith("captura")
         val record = p.contains("screenrecord") || p.contains("screen_record") || p.contains("screen record") || p.contains("/screen recordings/") || n.startsWith("screen_recording") || n.startsWith("screenrecord") || n.startsWith("record_") && p.contains("screen") || (video && screen)
         val camera = p.contains("/dcim/camera/") || p.contains("/dcim/100andro/") || p.contains("/dcim/opencamera/")
+        // lo que guardas desde WhatsApp (botón de bajar en un estado o en una foto/video). No cuenta lo que tú envías, stickers, fotos de perfil ni notas de voz.
+        val wa = p.contains("/whatsapp") && listOf("/sent/", "/.statuses", "stickers", "profile photos", "wallpaper", "voice notes", "/whatsapp audio/", "/whatsapp documents/", "/databases/", "/backups/").none { p.contains(it) }
         return when {
             video && record -> Type.REC
             !video && screen -> Type.SHOT
             camera && video -> Type.VIDEO
             camera -> Type.PHOTO
+            wa -> Type.WA
             else -> null
         }
     }
@@ -87,7 +90,7 @@ object TempMedia {
         var now = path; var orig = old?.orig ?: ""
         val f = File(path)
         // para que Google Fotos no lo suba: a la carpeta Temporales (se respalda solo la Cámara y las carpetas que tú activas)
-        if (noCloud && f.exists() && !isTemp(f)) {
+        if (noCloud && type != Type.WA && f.exists() && !isTemp(f)) {
             val dir = tempDir(type == Type.REC || type == Type.VIDEO).apply { mkdirs() }
             val d = Ops.unique(dir, f.name)
             if (f.renameTo(d)) { d.setLastModified(f.lastModified()); orig = path; now = d.absolutePath; Ops.scan(c, listOf(f, d)) }
@@ -241,6 +244,8 @@ class MediaWatchService : Service() {
             } catch (_: Exception) {}
         }
         while (seen.size > 500) seen.remove(seen.first())
+        // si llegan muchas de WhatsApp de golpe es la descarga automática de un chat, no algo que tú guardaste: no se pregunta
+        if (found.count { it.second == TempMedia.Type.WA } >= 3) found.removeAll { it.second == TempMedia.Type.WA }
         if (found.isNotEmpty()) h.post { found.forEach { queue.add(it) }; if (panel == null) showNext() }
     }
 
@@ -276,13 +281,13 @@ class MediaWatchService : Service() {
         val th = FrameLayout(c).apply { background = round(0xFF111318.toInt(), 14f); clipToOutline = true; outlineProvider = RoundOutline(14f.dp) }
         val iv = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         th.addView(iv, FrameLayout.LayoutParams(MATCH, MATCH))
-        val kind = if (t == TempMedia.Type.REC || t == TempMedia.Type.VIDEO) Kind.VIDEO else Kind.IMAGE
+        val kind = if (t == TempMedia.Type.REC || t == TempMedia.Type.VIDEO || (t == TempMedia.Type.WA && kindOf(f.name, false) == Kind.VIDEO)) Kind.VIDEO else Kind.IMAGE
         Thumbs.load(iv, f, kind, 200) {}
         if (kind == Kind.VIDEO) th.addView(ImageView(c).apply { setImageDrawable(Ic("play", Color.WHITE, 2.4f)) }, FrameLayout.LayoutParams(20.dp, 20.dp, Gravity.CENTER))
         top.addView(th, lp(58.dp, 58.dp).m(r = 14.dp))
         val tc = vbox()
         tc.addView(label(t.title, 16f, Pal.text, true, 1))
-        tc.addView(label(if (t == TempMedia.Type.VIDEO) L.t("¿Cuánto tiempo lo guardo?", "How long should I keep it?") else L.t("¿Cuánto tiempo la guardo?", "How long should I keep it?"), 13.5f, Pal.sub, lines = 1), lp(MATCH, WRAP).m(t = 2.dp))
+        tc.addView(label(if (kind == Kind.VIDEO) L.t("¿Cuánto tiempo lo guardo?", "How long should I keep it?") else L.t("¿Cuánto tiempo la guardo?", "How long should I keep it?"), 13.5f, Pal.sub, lines = 1), lp(MATCH, WRAP).m(t = 2.dp))
         top.addView(tc, lp(0, WRAP, 1f))
         val close = ImageView(c).apply { setImageDrawable(Ic("close", Pal.sub, 2f)); setPadding(8.dp, 8.dp, 8.dp, 8.dp); background = ripple(null, 18f) }
         top.addView(close, lp(38.dp, 38.dp))
@@ -310,6 +315,10 @@ class MediaWatchService : Service() {
             setOnClickListener { it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); Thread { TempMedia.deleteNow(c, f.absolutePath) }.start(); done(L.t("Borrado", "Deleted") + if (TempMedia.toTrash) L.t(" (está en la papelera)", " (it's in the trash)") else "") }
         })
         card.addView(chips, lp(MATCH, WRAP).m(t = 12.dp))
+        if (t == TempMedia.Type.WA) card.addView(label(L.t("No preguntar por WhatsApp", "Don't ask for WhatsApp"), 13f, Pal.sub).apply {
+            setPadding(6.dp, 8.dp, 6.dp, 2.dp); paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+            setOnClickListener { TempMedia.Type.WA.on = false; queue.removeAll { it.second == TempMedia.Type.WA }; done(L.t("Ya no preguntaré por WhatsApp", "I won't ask for WhatsApp anymore")) }
+        }, lp(WRAP, WRAP).m(t = 4.dp))
         card.addView(result, lp(MATCH, WRAP).m(t = 12.dp, b = 4.dp))
         close.setOnClickListener { dismiss(card) }
 
@@ -386,7 +395,9 @@ class TempScreen(a: MainActivity) : Screen(a) {
             val ic = FrameLayout(a).apply { background = round(t.color and 0x00FFFFFF or 0x24000000, 12f) }
             ic.addView(ImageView(a).apply { setImageDrawable(Ic(t.icon, t.color)) }, FrameLayout.LayoutParams(20.dp, 20.dp, Gravity.CENTER))
             r.addView(ic, lp(38.dp, 38.dp).m(r = 12.dp))
-            r.addView(a.label(t.title, 15f, Pal.text), lp(0, WRAP, 1f))
+            val tcol = a.vbox(); tcol.addView(a.label(t.title, 15f, Pal.text))
+            if (t == TempMedia.Type.WA) tcol.addView(a.label(L.t("Cuando tocas el botón de bajar en un estado, foto o video. Si tienes la descarga automática de WhatsApp encendida, también puede preguntar por fotos que te llegan.", "When you tap the download button on a status, photo or video. If WhatsApp auto-download is on, it may also ask about photos you receive."), 12f, Pal.sub), lp(MATCH, WRAP).m(t = 2.dp))
+            r.addView(tcol, lp(0, WRAP, 1f))
             r.addView(sw(t.on) { t.on = it })
             types.addView(r, lp(MATCH, WRAP))
         }
