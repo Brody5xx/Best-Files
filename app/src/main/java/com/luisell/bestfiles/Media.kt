@@ -183,12 +183,26 @@ object Thumbs {
 object Open {
     fun uri(c: Context, f: File): Uri = FileProvider.getUriForFile(c, c.packageName + ".files", f)
 
+    /** Abre con otra app, sin ofrecer Best Files (si no, abriría el archivo otra vez aquí, en círculo) */
+    fun outside(a: Activity, i: Intent, chooser: Boolean = false) {
+        val me = android.content.ComponentName(a, OpenActivity::class.java)
+        val def = try { a.packageManager.resolveActivity(i, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo } catch (_: Exception) { null }
+        val others = try { a.packageManager.queryIntentActivities(i, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY).filter { it.activityInfo.packageName != a.packageName } } catch (_: Exception) { emptyList() }
+        val defIsOther = def != null && def.packageName != a.packageName && def.packageName != "android" && others.any { it.activityInfo.packageName == def.packageName && it.activityInfo.name == def.name }
+        when {
+            !chooser && defIsOther -> a.startActivity(i)
+            !chooser && others.size == 1 -> a.startActivity(Intent(i).setClassName(others[0].activityInfo.packageName, others[0].activityInfo.name))
+            others.isEmpty() -> throw android.content.ActivityNotFoundException()
+            else -> a.startActivity(Intent.createChooser(i, L.t("Abrir con", "Open with")).putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(me)))
+        }
+    }
+
     fun with(a: Activity, f: File, chooser: Boolean = false) {
         val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri(a, f), mimeOf(f.name))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        try { a.startActivity(if (chooser) Intent.createChooser(i, L.t("Abrir con", "Open with")) else i) }
+        try { outside(a, i, chooser) }
         catch (_: Exception) {
-            try { a.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(uri(a, f), "*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), L.t("Abrir con", "Open with"))) }
+            try { outside(a, Intent(Intent.ACTION_VIEW).setDataAndType(uri(a, f), "*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), true) }
             catch (_: Exception) { a.toast(L.t("No hay ninguna app para abrir este archivo", "No app can open this file")) }
         }
     }

@@ -144,7 +144,7 @@ fun Open.asType(a: MainActivity, f: File) {
     val d = Dlg(a).title(L.t("Abrir como", "Open as"))
     for ((ic, n, mime) in types) d.option(ic, n) {
         val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri(a, f), mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        try { a.startActivity(Intent.createChooser(i, L.t("Abrir como ", "Open as ") + n)) } catch (_: Exception) { a.toast(L.t("Ninguna app lo puede abrir", "No app can open it")) }
+        try { a.startActivity(Intent.createChooser(i, L.t("Abrir como ", "Open as ") + n).putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(android.content.ComponentName(a, OpenActivity::class.java)))) } catch (_: Exception) { a.toast(L.t("Ninguna app lo puede abrir", "No app can open it")) }
     }
     d.btn(L.t("Cerrar", "Close"), Pal.sub).show()
 }

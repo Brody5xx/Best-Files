@@ -138,7 +138,7 @@ class MainActivity : Activity() {
         setContentView(host)
         if (hasAccess()) start() else showWelcome()
         // abierto desde un acceso directo de la pantalla de inicio
-        if (hasAccess() && intent?.getStringExtra("openPath") != null) host.post { onNewIntent(intent) }
+        if (hasAccess() && (intent?.getStringExtra("openPath") != null || intent?.getStringExtra("openDir") != null)) host.post { onNewIntent(intent) }
         // la bóveda se cierra sola al apagar la pantalla
         registerReceiver(screenOff, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
@@ -154,7 +154,15 @@ class MainActivity : Activity() {
         if (intent?.getBooleanExtra("tvremote", false) == true && hasAccess() && stack.lastOrNull() !is RemoteCtlScreen) {
             if (Adb.connected) push(RemoteCtlScreen(this)) else push(TvScreen(this))
         }
-        intent?.getStringExtra("openPath")?.let { p -> intent.removeExtra("openPath"); val f = File(p); if (hasAccess()) { if (f.exists()) Open.smart(this, f) else toast(L.t("Ese archivo ya no existe", "That file no longer exists")) } }
+        intent?.getStringExtra("openDir")?.let { p -> intent.removeExtra("openDir"); val f = File(p); if (hasAccess() && f.isDirectory) push(FilesScreen(this, Mode.Folder(f))) }
+        intent?.getStringExtra("openPath")?.let { p -> intent.removeExtra("openPath"); val f = File(p); if (hasAccess()) {
+            if (!f.exists()) toast(L.t("Ese archivo ya no existe", "That file no longer exists"))
+            else {
+                // desde otra app o un aviso: primero la carpeta, así al volver estás donde está el archivo
+                if (intent.getBooleanExtra("reveal", false) && !f.isDirectory) f.parentFile?.let { d -> if (d.isDirectory) push(FilesScreen(this, Mode.Folder(d)), false) }
+                Open.smart(this, f)
+            }
+        } }
         if (intent?.getBooleanExtra("temp", false) == true && hasAccess() && stack.lastOrNull() !is TempScreen) push(TempScreen(this))
         if (intent?.getBooleanExtra("timers", false) == true && hasAccess() && stack.lastOrNull() !is TimersScreen) push(TimersScreen(this))
     }
@@ -746,6 +754,37 @@ class SettingsScreen(a: MainActivity) : Screen(a) {
         })
         vc.addView(sr, lp(MATCH, WRAP))
         col.addView(vc, lp(MATCH, WRAP))
+
+        // explorador predeterminado y aviso de descargas
+        col.addView(head("download", L.t("Explorador predeterminado", "Default file manager")))
+        val dc = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
+        dc.addView(a.hbox().apply {
+            setPadding(12.dp, 12.dp, 12.dp, 12.dp); background = ripple(null, 16f)
+            addView(ImageView(a).apply { setImageDrawable(Ic("folder", Pal.accent)) }, lp(22.dp, 22.dp).m(r = 14.dp))
+            val c = a.vbox(); c.addView(a.label(L.t("Abrir mis descargas con Best Files", "Open my downloads with Best Files"), 15.5f, Pal.text), lp(MATCH, WRAP))
+            c.addView(a.label(if (DefaultApp.isDefault(a)) L.t("Activado: las descargas se abren aquí", "On: downloads open here") else L.t("Toca para dejarlo como predeterminado", "Tap to make it the default"), 12.5f, if (DefaultApp.isDefault(a)) Pal.accent else Pal.sub), lp(MATCH, WRAP).m(t = 2.dp))
+            addView(c, lp(0, WRAP, 1f))
+            addView(ImageView(a).apply { setImageDrawable(Ic("chev", Pal.sub)) }, lp(18.dp, 18.dp))
+            setOnClickListener { DefaultApp.show(a) }
+        }, lp(MATCH, WRAP))
+        val nr = a.hbox().apply { setPadding(12.dp, 8.dp, 8.dp, 8.dp) }
+        val nt = a.vbox()
+        nt.addView(a.label(L.t("Avisarme cuando termine una descarga", "Notify me when a download finishes"), 15.5f, Pal.text), lp(MATCH, WRAP))
+        nt.addView(a.label(L.t("Tocas el aviso y se abre en Best Files", "Tap the notification to open it in Best Files"), 12.5f, Pal.sub), lp(MATCH, WRAP).m(t = 2.dp))
+        nr.addView(nt, lp(0, WRAP, 1f))
+        nr.addView(Switch(a).apply {
+            isChecked = DlNotify.on
+            thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.accent, if (Pal.dark) 0xFFB0B6C2.toInt() else Color.WHITE))
+            trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.accentSoft or 0x66000000, Pal.line))
+            setOnCheckedChangeListener { _, c ->
+                DlNotify.on = c
+                if (c) Prefs.sp.edit().putLong("dln_since", System.currentTimeMillis()).apply()
+                TempMedia.stop(a); TempMedia.start(a)
+                if (c && android.os.Build.VERSION.SDK_INT >= 33 && a.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) a.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 82)
+            }
+        })
+        dc.addView(nr, lp(MATCH, WRAP))
+        col.addView(dc, lp(MATCH, WRAP))
 
         // copia de los ajustes
         col.addView(head("upload", L.t("Copia de tus ajustes", "Backup of your settings")))

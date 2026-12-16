@@ -72,10 +72,10 @@ object Sorter {
     }
 
     /** Lo llama el vigilante de fondo cuando algo cambia */
-    fun auto(c: Context) {
-        if (!on) return
+    fun auto(c: Context): List<Pair<File, File>> {
+        if (!on) return emptyList()
         val moved = sort(c, pending(true))
-        if (moved.isEmpty()) return
+        if (moved.isEmpty() || DlNotify.on) return moved   // con "avisar descargas" el aviso lo da DlNotify
         val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("sorted", L.t("Descargas ordenadas", "Sorted downloads"), NotificationManager.IMPORTANCE_LOW))
         val text = moved.joinToString("\n") { (f, d) -> f.name + "  →  " + d.parentFile!!.absolutePath.removePrefix(Storage.root.absolutePath + "/") }
@@ -83,6 +83,7 @@ object Sorter {
             .setSmallIcon(R.drawable.ic_note).setContentTitle(if (moved.size == 1) L.t("Descarga ordenada", "Download sorted") else L.t("${moved.size} descargas ordenadas", "${moved.size} downloads sorted"))
             .setContentText(text.lineSequence().first()).setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true).build()
         try { nm.notify(7810, n) } catch (_: Exception) {}
+        return moved
     }
 }
 

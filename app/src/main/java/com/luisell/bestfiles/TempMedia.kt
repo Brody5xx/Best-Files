@@ -139,7 +139,7 @@ object TempMedia {
     fun canOverlay(c: Context) = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(c)
 
     fun start(c: Context) {
-        if (!enabled && !Sorter.on) return
+        if (!enabled && !Sorter.on && !DlNotify.on) return
         val i = Intent(c, MediaWatchService::class.java)
         try { if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i) } catch (_: Exception) {}
     }
@@ -175,7 +175,7 @@ class MediaWatchService : Service() {
     private val observer = object : ContentObserver(h) { override fun onChange(selfChange: Boolean) { h.removeCallbacks(check); h.postDelayed(check, 900) } }
     private val check = Runnable { Thread { if (TempMedia.enabled) scan() }.start() }
     // descargas: se espera un poco a que el archivo termine de bajar
-    private val sortCheck = Runnable { Thread { try { Sorter.auto(this) } catch (_: Exception) {} }.start() }
+    private val sortCheck = Runnable { Thread { try { val moved = Sorter.auto(this); if (DlNotify.on) DlNotify.check(this, moved) } catch (_: Exception) {} }.start() }
     private val filesObserver = object : ContentObserver(h) { override fun onChange(selfChange: Boolean) { h.removeCallbacks(sortCheck); h.postDelayed(sortCheck, 5000) } }
     @Suppress("DEPRECATION")
     private val dlWatcher by lazy { object : android.os.FileObserver(Sorter.downloads.absolutePath, CLOSE_WRITE or MOVED_TO) { override fun onEvent(event: Int, path: String?) { h.removeCallbacks(sortCheck); h.postDelayed(sortCheck, 5000) } } }
@@ -192,8 +192,9 @@ class MediaWatchService : Service() {
             .setSmallIcon(R.drawable.ic_note).setContentTitle(when {
                 TempMedia.enabled && Sorter.on -> L.t("Atento a capturas, fotos y descargas", "Watching screenshots, photos and downloads")
                 Sorter.on -> L.t("Ordenando tus descargas", "Sorting your downloads")
+                !TempMedia.enabled -> L.t("Atento a tus descargas", "Watching your downloads")
                 else -> L.t("Atento a capturas, fotos y videos", "Watching screenshots, photos and videos") })
-            .setContentText(if (TempMedia.enabled) L.t("Te pregunta cuánto tiempo guardarlos", "Asks how long to keep them") else L.t("Cada descarga va a su carpeta", "Each download goes to its folder")).setContentIntent(open).setOngoing(true).build()
+            .setContentText(if (TempMedia.enabled) L.t("Te pregunta cuánto tiempo guardarlos", "Asks how long to keep them") else if (Sorter.on) L.t("Cada descarga va a su carpeta", "Each download goes to its folder") else L.t("Te avisa cuando termina cada descarga", "Tells you when each download finishes")).setContentIntent(open).setOngoing(true).build()
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(7801, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(7801, n)
@@ -201,7 +202,7 @@ class MediaWatchService : Service() {
         since = System.currentTimeMillis() / 1000 - 5
         contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
         contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
-        if (Sorter.on) {
+        if (Sorter.on || DlNotify.on) {
             contentResolver.registerContentObserver(MediaStore.Files.getContentUri("external"), true, filesObserver)
             try { dlWatcher.startWatching() } catch (_: Exception) {}
             h.postDelayed(sortCheck, 3000)
