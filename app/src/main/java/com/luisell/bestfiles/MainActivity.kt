@@ -463,9 +463,15 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         val ic = FrameLayout(a).apply { background = round(color and 0x00FFFFFF or 0x24000000, 14f) }
         ic.addView(ImageView(a).apply { setImageDrawable(Ic(icon, color)) }, FrameLayout.LayoutParams(22.dp, 22.dp, Gravity.CENTER))
         v.addView(ic, lp(42.dp, 42.dp))
-        v.addView(a.label(title, 14.5f, Pal.text, true, 1), lp(MATCH, WRAP).m(t = 12.dp))
+        v.addView(fullTitle(title), lp(MATCH, WRAP).m(t = 12.dp))
+        s.maxLines = 3; s.ellipsize = null
         v.addView(s, lp(MATCH, WRAP).m(t = 4.dp))
         return v
+    }
+
+    /** Nombre completo: hasta 2 líneas, y si una palabra no cabe, la letra se achica un poco (nunca se corta con "...") */
+    private fun fullTitle(t: String): TextView = FitTitle(a, t, 14.5f).apply {
+        setTextColor(Pal.text); typeface = android.graphics.Typeface.DEFAULT_BOLD; includeFontPadding = true
     }
 
     private fun catCard(c: Cat): View {
@@ -896,5 +902,27 @@ class SettingsScreen(a: MainActivity) : Screen(a) {
         }
         r.layoutParams = lp(MATCH, WRAP)
         return r
+    }
+}
+
+
+/** Texto que se achica solo (antes de dibujarse) para caber en 2 líneas sin partir palabras */
+class FitTitle(c: Context, t: String, private val maxSp: Float) : TextView(c) {
+    init {
+        text = t; maxLines = 2; ellipsize = null; breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+        if (android.os.Build.VERSION.SDK_INT >= 29) hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+        textSize = maxSp
+    }
+    override fun onMeasure(wSpec: Int, hSpec: Int) {
+        val w = MeasureSpec.getSize(wSpec) - paddingLeft - paddingRight
+        if (w > 0 && MeasureSpec.getMode(wSpec) != MeasureSpec.UNSPECIFIED) {
+            val sp = resources.displayMetrics.scaledDensity
+            val s = text.toString(); val longest = s.split(' ').maxByOrNull { it.length } ?: s
+            val pt = android.text.TextPaint(paint)
+            var size = maxSp; pt.textSize = size * sp
+            while (size > 10.5f && (pt.measureText(longest) > w || android.text.StaticLayout.Builder.obtain(s, 0, s.length, pt, w).build().lineCount > 2)) { size -= 0.5f; pt.textSize = size * sp }
+            if (kotlin.math.abs(textSize - size * sp) > 0.1f) super.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size * sp)
+        }
+        super.onMeasure(wSpec, hSpec)
     }
 }
