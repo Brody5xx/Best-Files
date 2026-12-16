@@ -163,7 +163,7 @@ class MainActivity : Activity() {
             // se conecta a la caja si hace falta y hace sonar el control
             Ops.io.execute { Scenes.ensureAdb(this, 2); Ops.main.post { (stack.lastOrNull()?.view as? android.view.ViewGroup)?.let { FindRemote.start(this, it) } } }
         }
-        if (intent?.getBooleanExtra("trash", false) == true && hasAccess()) { intent.removeExtra("trash"); push(FilesScreen(this, Mode.TrashBin)) }
+        if (intent?.getBooleanExtra("trash", false) == true && hasAccess()) { intent.removeExtra("trash"); if (!GuestMode.on) push(FilesScreen(this, Mode.TrashBin)) }
         if (intent?.getBooleanExtra("cleaner", false) == true && hasAccess()) { intent.removeExtra("cleaner"); if (stack.lastOrNull() !is CleanerScreen) push(CleanerScreen(this)) }
         if (intent?.getBooleanExtra("analyzer", false) == true && hasAccess()) { intent.removeExtra("analyzer"); push(AnalyzerScreen(this, Storage.root)) }
         intent?.getStringExtra("openDir")?.let { p -> intent.removeExtra("openDir"); val f = File(p); if (hasAccess() && f.isDirectory) push(FilesScreen(this, Mode.Folder(f))) }
@@ -333,9 +333,11 @@ class HomeScreen(a: MainActivity) : Screen(a) {
                 else -> a.push(TvScreen(a))
             }
         })
+        head.addView(a.iconBtn("user") { GuestMode.setup(a) { a.stack.clear(); a.recreate() } })
         head.addView(a.iconBtn("help") { a.push(GuideScreen(a)) })
-        head.addView(a.iconBtn("settings") { a.push(SettingsScreen(a)) })
+        head.addView(a.iconBtn("settings") { if (!GuestMode.block(a)) a.push(SettingsScreen(a)) })
         col.addView(head, lp(MATCH, WRAP))
+        if (GuestMode.on) col.addView(GuestMode.banner(a) { a.stack.clear(); a.recreate() }, lp(MATCH, WRAP).m(b = 12.dp))
 
         // buscador
         val search = a.hbox().apply {
@@ -367,10 +369,10 @@ class HomeScreen(a: MainActivity) : Screen(a) {
             tile(f.icon, f.color, f.title, s) { a.push(FilesScreen(a, Mode.Finder(f))) }
         } + listOf(
             tile("clouddl", 0xFF3D7BFF.toInt(), L.t("Descargar", "Download"), a.label(L.t("Desde un enlace", "From a link"), 11.5f, Pal.sub, lines = 2)) { downloadLink() },
-            tile("trash", Pal.danger, L.t("Papelera", "Trash"), trashSub) { a.push(FilesScreen(a, Mode.TrashBin)) },
+            tile("trash", Pal.danger, L.t("Papelera", "Trash"), trashSub) { if (!GuestMode.block(a)) a.push(FilesScreen(a, Mode.TrashBin)) },
             tile("broom", 0xFF22B07D.toInt(), L.t("Limpiador", "Cleaner"), a.label(L.t("Libera espacio con un toque", "Free space in one tap"), 11.5f, Pal.sub, lines = 2)) { a.push(CleanerScreen(a)) },
             tile("search", 0xFF0EA5E9.toInt(), L.t("Buscar en fotos", "Search photos"), a.label(L.t("Por lo que tienen o su texto", "By what's in them or their text"), 11.5f, Pal.sub, lines = 2)) { a.push(PhotoSearchScreen(a)) },
-            tile("history", 0xFF64748B.toInt(), L.t("Historial", "History"), a.label(L.t("Deshacer lo que hiciste", "Undo what you did"), 11.5f, Pal.sub, lines = 2)) { a.push(HistoryScreen(a)) },
+            tile("history", 0xFF64748B.toInt(), L.t("Historial", "History"), a.label(L.t("Deshacer lo que hiciste", "Undo what you did"), 11.5f, Pal.sub, lines = 2)) { if (!GuestMode.block(a)) a.push(HistoryScreen(a)) },
             tile("download", 0xFF0891B2.toInt(), L.t("Ordenar descargas", "Sort downloads"), a.label(L.t("Cada archivo a su carpeta", "Every file to its folder"), 11.5f, Pal.sub, lines = 2)) { a.push(SorterScreen(a)) },
             tile("clock", 0xFF6366F1.toInt(), L.t("Temporales", "Temporary"), a.label(L.t("Capturas que se borran solas", "Screenshots that delete themselves"), 11.5f, Pal.sub, lines = 2)) { a.push(TempScreen(a)) },
             tile("video", 0xFFE5484D.toInt(), L.t("Videos grandes", "Big videos"), a.label(L.t("Reducirlos sin que se vean mal", "Shrink them, still look good"), 11.5f, Pal.sub, lines = 2)) { a.push(BigVideosScreen(a)) },
@@ -617,7 +619,8 @@ class HomeScreen(a: MainActivity) : Screen(a) {
 
     private fun showRecent(list: List<FItem>) {
         recentRow.removeAllViews()
-        recentTitle.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+        recentTitle.visibility = if (list.isEmpty() || GuestMode.on) View.GONE else View.VISIBLE
+        if (GuestMode.on) return   // en modo invitado no se muestra lo último que abriste
         list.filter { FolderLock.visible(it.file) }.forEachIndexed { i, it ->
             val box = a.vbox().apply { background = ripple(null, 16f); setPadding(3.dp, 3.dp, 3.dp, 3.dp) }
             val frame = FrameLayout(a).apply { background = round(it.kind.color and 0x00FFFFFF or 0x24000000, 16f) }

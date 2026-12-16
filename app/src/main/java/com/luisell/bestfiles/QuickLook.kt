@@ -28,7 +28,15 @@ import kotlin.math.abs
  * Vista rápida: tocar la miniatura (el dibujito de la izquierda) muestra el archivo en grande sin abrirlo.
  * Desliza a los lados (o usa las flechas) para ver el siguiente.
  */
-class QuickLook(private val a: MainActivity, private val list: List<FItem>, private var idx: Int, private val select: (FItem) -> Unit) {
+class QuickLook(private val a: MainActivity, list0: List<FItem>, idx0: Int, private val select: (FItem) -> Unit, private val more: ((FItem) -> Unit)? = null) {
+    /** Cada nivel: la lista que se está viendo y en cuál vas (al entrar a una carpeta se agrega un nivel) */
+    private val levels = arrayListOf(list0 to idx0)
+    private val list get() = levels.last().first
+    private var idx: Int
+        get() = levels.last().second
+        set(v) { levels[levels.size - 1] = levels.last().first to v }
+    private val nested get() = levels.size > 1
+    private val backBtn = ImageView(a)
     private val d = Dialog(a)
     private val card = a.vbox().apply { background = round(Pal.card, 28f); setPadding(0, 10.dp, 0, 12.dp) }
     private val name = a.label("", 16.5f, Pal.text, true, 2)
@@ -43,8 +51,10 @@ class QuickLook(private val a: MainActivity, private val list: List<FItem>, priv
     init {
         // barrita de arriba para indicar que se puede bajar
         card.addView(View(a).apply { background = round(Pal.line, 3f) }, lp(40.dp, 5.dp).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = 10.dp })
-        val head = a.hbox().apply { setPadding(16.dp, 0, 8.dp, 0); gravity = Gravity.CENTER_VERTICAL }
-        val tc = a.vbox(); tc.addView(name); tc.addView(info, lp(MATCH, WRAP).m(t = 2.dp))
+        val head = a.hbox().apply { setPadding(8.dp, 0, 8.dp, 0); gravity = Gravity.CENTER_VERTICAL }
+        backBtn.apply { setImageDrawable(Ic("back", Pal.text)); setPadding(10.dp, 10.dp, 10.dp, 10.dp); background = ripple(null, 20f); visibility = View.GONE; setOnClickListener { up() } }
+        head.addView(backBtn, lp(42.dp, 42.dp).m(r = 2.dp))
+        val tc = a.vbox().apply { setPadding(8.dp, 0, 0, 0) }; tc.addView(name); tc.addView(info, lp(MATCH, WRAP).m(t = 2.dp))
         head.addView(tc, lp(0, WRAP, 1f))
         head.addView(a.iconBtn("close") { d.dismiss() })
         card.addView(head, lp(MATCH, WRAP))
@@ -65,9 +75,10 @@ class QuickLook(private val a: MainActivity, private val list: List<FItem>, priv
             addView(a.label(t, 13.5f, if (main) Color.WHITE else Pal.text, true).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = null }, lp(WRAP, WRAP).m(t = 4.dp))
             setOnClickListener { go() }; press()
         }
-        acts.addView(act("eye", L.t("Abrir", "Open"), true) { val f = list[idx]; d.dismiss(); if (f.isDir) a.push(FilesScreen(a, Mode.Folder(f.file))) else Open.smart(a, f.file) }, lp(0, WRAP, 1f).m(r = 4.dp))
-        acts.addView(act("share", L.t("Compartir", "Share")) { Open.share(a, listOf(list[idx].file)) }, lp(0, WRAP, 1f).m(l = 4.dp, r = 4.dp))
-        acts.addView(act("check", L.t("Marcar", "Select")) { val f = list[idx]; d.dismiss(); select(f) }, lp(0, WRAP, 1f).m(l = 4.dp))
+        acts.addView(act("eye", L.t("Abrir", "Open"), true) { val f = list[idx]; d.dismiss(); if (f.isDir) a.push(FilesScreen(a, Mode.Folder(f.file))) else Open.smart(a, f.file) }, lp(0, WRAP, 1f).m(r = 3.dp))
+        acts.addView(act("share", L.t("Compartir", "Share")) { Open.share(a, listOf(list[idx].file)) }, lp(0, WRAP, 1f).m(l = 3.dp, r = 3.dp))
+        acts.addView(act("check", L.t("Marcar", "Select")) { val f = list[idx]; d.dismiss(); if (nested) inFolder(f, false) else select(f) }, lp(0, WRAP, 1f).m(l = 3.dp, r = 3.dp))
+        acts.addView(act("more", L.t("Más", "More")) { val f = list[idx]; d.dismiss(); if (nested || more == null) inFolder(f, true) else more.invoke(f) }, lp(0, WRAP, 1f).m(l = 3.dp))
         card.addView(acts, lp(MATCH, WRAP))
 
         // deslizar a los lados = siguiente / anterior; hacia abajo = cerrar
@@ -91,10 +102,33 @@ class QuickLook(private val a: MainActivity, private val list: List<FItem>, priv
             setBackgroundDrawable(ColorDrawable(0x66000000)); setLayout(MATCH, MATCH)
         }
         d.setOnDismissListener { stop() }
+        // atrás del teléfono: si estás dentro de una carpeta, vuelve a la de antes
+        d.setOnKeyListener { _, code, e -> if (code == android.view.KeyEvent.KEYCODE_BACK && e.action == android.view.KeyEvent.ACTION_UP && nested) { up(); true } else code == android.view.KeyEvent.KEYCODE_BACK && nested }
         show(0)
         d.show()
         card.translationY = 600f.dp
         card.animate().translationY(0f).setDuration(320).setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).start()
+    }
+
+    /** Entrar a algo de la carpeta que se está viendo */
+    private fun enter(kids: List<FItem>, i: Int) {
+        levels += kids to i
+        show(2)
+    }
+
+    /** Volver a la carpeta de antes */
+    private fun up() {
+        if (!nested) return
+        levels.removeAt(levels.size - 1)
+        show(-2)
+    }
+
+    /** Abre la carpeta donde está, lo marca, y si se pidió, muestra todas las opciones */
+    private fun inFolder(f: FItem, showMore: Boolean) {
+        val parent = f.file.parentFile ?: return
+        val fs = FilesScreen(a, Mode.Folder(parent))
+        a.push(fs)
+        fs.view.postDelayed({ fs.selectFile(f.file, showMore) }, 450)
     }
 
     private fun go(step: Int) {
@@ -116,10 +150,13 @@ class QuickLook(private val a: MainActivity, private val list: List<FItem>, priv
         val it = list[idx]
         val my = ++token
         name.text = it.name
-        info.text = (if (it.isDir) (if (it.count >= 0) fmtItems(it.count) else L.t("Carpeta", "Folder")) else fmtSize(it.size)) + "  ·  " + fmtDate(it.modified)
-        count.text = "${idx + 1} / ${list.size}"
+        backBtn.visibility = if (nested) View.VISIBLE else View.GONE
+        val n = if (it.isDir) (it.file.list()?.size ?: 0) else 0
+        info.text = (if (it.isDir) fmtItems(n) + "  ·  …" else fmtSize(it.size)) + "  ·  " + fmtDate(it.modified)
+        if (it.isDir) FolderSize.get(it.file) { sz -> if (my == token) info.text = fmtItems(n) + "  ·  " + fmtSize(sz) + "  ·  " + fmtDate(it.modified) }
+        count.text = (if (nested) it.file.parentFile?.name?.let { p -> "$p  ·  " } ?: "" else "") + "${idx + 1} / ${list.size}"
         stage.removeAllViews()
-        if (dir != 0) { stage.translationX = dir * 40f.dp; stage.alpha = 0f; stage.animate().translationX(0f).alpha(1f).setDuration(200).start() }
+        if (dir != 0) { val dx = if (dir == 2) 1 else if (dir == -2) -1 else dir; stage.translationX = dx * 40f.dp; stage.alpha = 0f; stage.animate().translationX(0f).alpha(1f).setDuration(200).start() }
         val spin = android.widget.ProgressBar(a).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Pal.accent) }
         stage.addView(spin, FrameLayout.LayoutParams(36.dp, 36.dp, Gravity.CENTER))
         val f = it.file
@@ -127,8 +164,9 @@ class QuickLook(private val a: MainActivity, private val list: List<FItem>, priv
         fun put(v: View, lpv: FrameLayout.LayoutParams = FrameLayout.LayoutParams(MATCH, MATCH)) { if (my != token) return; stage.removeAllViews(); stage.addView(v, lpv); v.alpha = 0f; v.animate().alpha(1f).setDuration(180).start() }
         when {
             it.isDir -> Ops.io.execute {
-                val kids = (f.listFiles() ?: emptyArray()).filter { Prefs.hidden || !it.name.startsWith(".") }.sortedWith(compareBy<File> { !it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-                Ops.main.post { put(listView(kids.take(60).map { c -> (if (c.isDirectory) "folderfill" else kindOf(c.name, false).icon) to c.name }, if (kids.size > 60) L.t("y ${kids.size - 60} más", "and ${kids.size - 60} more") else null, empty = L.t("Carpeta vacía", "Empty folder"))) }
+                val kids = (f.listFiles() ?: emptyArray()).filter { (Prefs.hidden || !it.name.startsWith(".")) && FolderLock.visible(it) }
+                    .sortedWith(compareBy<File> { !it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }).map { c -> FItem(c) }
+                Ops.main.post { put(folderView(kids)) }
             }
             k == Kind.IMAGE -> Ops.io.execute {
                 val bm = Thumbs.decodeSampled(f, 1400, 1400)
@@ -194,6 +232,45 @@ class QuickLook(private val a: MainActivity, private val list: List<FItem>, priv
             }
             else -> put(iconView(it))
         }
+    }
+
+    /** Lo que hay dentro de una carpeta: se puede tocar cada cosa para verla aquí mismo */
+    private fun folderView(kids: List<FItem>): View {
+        if (kids.isEmpty()) return a.label(L.t("Carpeta vacía", "Empty folder"), 15f, Pal.sub).apply { gravity = Gravity.CENTER }
+        val rv = androidx.recyclerview.widget.RecyclerView(a)
+        rv.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(a)
+        rv.setPadding(0, 6.dp, 0, 6.dp); rv.clipToPadding = false
+        rv.adapter = object : androidx.recyclerview.widget.RecyclerView.Adapter<androidx.recyclerview.widget.RecyclerView.ViewHolder>() {
+            override fun getItemCount() = kids.size
+            override fun onCreateViewHolder(p: ViewGroup, t: Int): androidx.recyclerview.widget.RecyclerView.ViewHolder {
+                val r = a.hbox().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(12.dp, 7.dp, 12.dp, 7.dp); background = ripple(null, 12f); layoutParams = ViewGroup.LayoutParams(MATCH, WRAP) }
+                val box = FrameLayout(a).apply { tag = "box" }
+                box.addView(ImageView(a).apply { tag = "ic" }, FrameLayout.LayoutParams(20.dp, 20.dp, Gravity.CENTER))
+                box.addView(ImageView(a).apply { tag = "th"; scaleType = ImageView.ScaleType.CENTER_CROP }, FrameLayout.LayoutParams(MATCH, MATCH))
+                r.addView(box, lp(36.dp, 36.dp).m(r = 12.dp))
+                val c = a.vbox(); c.addView(a.label("", 14.5f, Pal.text, lines = 1).apply { tag = "n" }); c.addView(a.label("", 11.5f, Pal.sub, lines = 1).apply { tag = "s" })
+                r.addView(c, lp(0, WRAP, 1f))
+                r.addView(ImageView(a).apply { setImageDrawable(Ic("chev", Pal.sub)) }, lp(16.dp, 16.dp))
+                return object : androidx.recyclerview.widget.RecyclerView.ViewHolder(r) {}
+            }
+            override fun onBindViewHolder(h: androidx.recyclerview.widget.RecyclerView.ViewHolder, i: Int) {
+                val it = kids[i]; val v = h.itemView; val k = it.kind
+                val box = v.findViewWithTag<FrameLayout>("box"); box.background = round(k.color and 0x00FFFFFF or 0x24000000, 10f); box.clipToOutline = true; box.outlineProvider = RoundOutline(10f.dp)
+                v.findViewWithTag<ImageView>("ic").setImageDrawable(Ic(if (it.isDir) "folderfill" else k.icon, k.color))
+                val th = v.findViewWithTag<ImageView>("th"); th.setImageDrawable(null)
+                if (Thumbs.has(k)) Thumbs.load(th, it.file, k, 96) {}
+                v.findViewWithTag<TextView>("n").text = it.name
+                val s = v.findViewWithTag<TextView>("s")
+                if (it.isDir) {
+                    val n = it.file.list()?.size ?: 0
+                    s.text = fmtItems(n) + "  ·  " + (FolderSize.cached(it.file)?.let { z -> fmtSize(z) } ?: "…")
+                    if (FolderSize.cached(it.file) == null) FolderSize.get(it.file) { z -> if (h.bindingAdapterPosition == i) s.text = fmtItems(n) + "  ·  " + fmtSize(z) }
+                } else s.text = fmtSize(it.size) + "  ·  " + fmtDate(it.modified)
+                v.setOnClickListener { _ -> enter(kids, h.bindingAdapterPosition.coerceAtLeast(0)) }
+                v.setOnLongClickListener { _ -> d.dismiss(); inFolder(it, true); true }
+            }
+        }
+        return rv
     }
 
     private fun soundOn(vv: VideoView, on: Boolean) {

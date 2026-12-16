@@ -113,7 +113,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         adapter.onThumb = { it, _ -> rv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); peek(it) }
         if (!isTrash && Prefs.sp.getBoolean("quicklook", true)) adapter.onQuick = { _, p ->
             rv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            QuickLook(a, adapter.items.toList(), p) { f -> val i = adapter.items.indexOfFirst { it.path == f.path }; if (i >= 0) toggle(f, i) }
+            QuickLook(a, adapter.items.toList(), p, { f -> val i = adapter.items.indexOfFirst { it.path == f.path }; if (i >= 0) toggle(f, i) }) { f -> selectFile(f.file, true) }
         }
         // marcar deslizando el dedo
         rv.post { rv.addOnItemTouchListener(drag) }
@@ -300,6 +300,8 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
 
     /** dirAnim: 1 = entrar, -1 = salir, 0 = solo refrescar */
     fun loadFolder(d: File, dirAnim: Int) {
+        // modo invitado: esta carpeta está escondida
+        if (GuestMode.hides(d)) { a.toast(L.t("No disponible en modo invitado", "Not available in guest mode")); if (dir == null) a.pop(); return }
         // carpeta protegida: primero el PIN o la huella
         if (FolderLock.needs(d)) { FolderLock.ask(a, d, { loadFolder(d, dirAnim) }) { if (dir == null) a.pop() }; return }
         // al cambiar de carpeta se limpia la búsqueda de esta sección
@@ -466,6 +468,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
     }
 
     fun refresh() {
+        FolderSize.clear()
         when (mode) {
             is Mode.Folder -> dir?.let { saveScroll(); loadFolder(it, 0) }
             is Mode.Category -> loadCategory(false)
@@ -557,6 +560,17 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             Prefs.sp.edit().putBoolean("peekTip", true).apply()
             Snack.show(view, L.t("Consejo: toca la foto pequeña para verla, o mantén presionado un archivo para abrirlo, sin perder lo marcado.", "Tip: tap the small picture to view it, or long-press a file to open it, without losing your selection."))
         }
+    }
+
+    /** Marca un archivo de esta lista y, si se pide, muestra todas las opciones (como mantenerlo presionado y tocar Más) */
+    fun selectFile(f: File, showMore: Boolean, tries: Int = 0) {
+        val i = adapter.items.indexOfFirst { it.path == f.absolutePath }
+        // la carpeta puede estar cargando todavía: se espera un poquito
+        if (i < 0) { if (tries < 15) view.postDelayed({ selectFile(f, showMore, tries + 1) }, 200); return }
+        if (adapter.selecting) exitSelection()
+        toggle(adapter.items[i], i)
+        rv.scrollToPosition(i)
+        if (showMore) rv.post { moreSel(rv) }
     }
 
     // ---------- Arrastrar y soltar (doble panel) ----------
@@ -773,6 +787,8 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         if (one && f1.isDir) open += A("folder", L.t("Abrir", "Open"), Pal.text, done { a.push(FilesScreen(a, Mode.Folder(f1.file))) })
         if (sel.size == 2 && sel.all { it.isDir }) open += A("copies", L.t("Comparar las dos", "Compare both"), Pal.text, done { a.push(CompareScreen(a, fs[0], fs[1])) })
         if (one && !f1.isDir && extOf(f1.name) == "pdf") open += A("edit", L.t("Llenar y firmar", "Fill and sign"), Pal.text, done { a.push(PdfSignScreen(a, f1.file)) })
+        if (one && !f1.isDir && extOf(f1.name) == "pdf") open += A("grid", L.t("Páginas: ordenar, girar, dividir", "Pages: reorder, rotate, split"), Pal.text, done { a.push(PdfPagesScreen(a, f1.file)) })
+        if (sel.size > 1 && sel.all { !it.isDir && extOf(it.name) == "pdf" }) open += A("copies", L.t("Unir en un PDF", "Merge into one PDF"), Pal.text, done { PdfTools.mergeDialog(a, fs, view) { refresh() } })
         if (isApk) open += A("download", L.t("Instalar", "Install"), Pal.text, done { fs.forEach { PhoneInstall.install(a, it) } })
         if (one && !isFolder) open += A("folder", L.t("Ir a la carpeta", "Go to folder"), Pal.text, done { f1.file.parentFile?.let { a.push(FilesScreen(a, Mode.Folder(it))) } })
         if (one && f1.isDir && tabs != null) open += A("tabs", L.t("Abrir en pestaña nueva", "Open in new tab"), Pal.text, done { tabs?.add(f1.file) })

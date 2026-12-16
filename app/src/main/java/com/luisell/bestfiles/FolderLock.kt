@@ -25,7 +25,10 @@ object FolderLock {
     fun needs(f: File): Boolean { val r = rootOf(f) ?: return false; return r !in open }
 
     /** ¿Se puede mostrar en listas? (la carpeta protegida sí se ve, lo de adentro no) */
-    fun visible(f: File): Boolean { val r = rootOf(f) ?: return true; return r in open || f.absolutePath == r }
+    fun visible(f: File): Boolean {
+        if (GuestMode.hides(f)) return false
+        val r = rootOf(f) ?: return true; return r in open || f.absolutePath == r
+    }
 
     fun relock() = open.clear()
 

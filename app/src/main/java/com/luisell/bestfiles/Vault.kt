@@ -121,7 +121,7 @@ object Vault {
         if (fingerOk) p.postDelayed({ finger(a) { d.dismiss(); unlocked = true; then() } }, 350)
     }
 
-    fun open(a: MainActivity) = unlock(a) { starterFolders(); a.push(FilesScreen(a, Mode.Folder(dir, L.t("Bóveda", "Vault")))) }
+    fun open(a: MainActivity) = if (GuestMode.block(a)) Unit else unlock(a) { starterFolders(); a.push(FilesScreen(a, Mode.Folder(dir, L.t("Bóveda", "Vault")))) }
 
     fun changePin(a: MainActivity) = unlock(a) {
         Prefs.sp.edit().remove("vaultPin").apply(); unlocked = false

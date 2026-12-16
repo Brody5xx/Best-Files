@@ -91,6 +91,7 @@ class FileAdapter(
 
     override fun onBindViewHolder(h: VH, position: Int, payloads: MutableList<Any>) {
         if (payloads.contains("sel")) { bindCheck(h, items[position], true); return }
+        if (payloads.contains("size")) { val it = items[position]; val tag = Tags.get(it.path); val base = subText?.invoke(it) ?: defaultSub(it); h.sub?.text = if (tag != null && tag.note.isNotBlank()) tag.note.replace('\n', ' ') + "  ·  " + base else base; return }
         super.onBindViewHolder(h, position, payloads)
     }
 
@@ -148,8 +149,17 @@ class FileAdapter(
     }
 
     private fun defaultSub(it: FItem): String =
-        if (it.isDir) (if (FolderLock.isLockedDir(it.file)) L.t("Protegida  ·  ", "Protected  ·  ") else "") + (if (it.count >= 0) fmtItems(it.count) + "  ·  " else "") + fmtDate(it.modified)
+        if (it.isDir) (if (FolderLock.isLockedDir(it.file)) L.t("Protegida  ·  ", "Protected  ·  ") else "") + (if (it.count >= 0) fmtItems(it.count) + "  ·  " else "") + folderSize(it) + fmtDate(it.modified)
         else fmtSize(it.size) + "  ·  " + fmtDate(it.modified)
+
+    /** Peso de la carpeta: si todavía no se sabe, se pide y la fila se actualiza sola */
+    private fun folderSize(it: FItem): String {
+        if (!FolderSize.on || it.extra is Trash.Entry) return ""
+        FolderSize.cached(it.file)?.let { s -> return fmtSize(s) + "  ·  " }
+        val path = it.path
+        FolderSize.get(it.file) { _ -> val i = items.indexOfFirst { x -> x.path == path }; if (i >= 0) notifyItemChanged(i, "size") }
+        return "…  ·  "
+    }
 }
 
 class SquareFrame(c: android.content.Context) : FrameLayout(c) {
