@@ -732,9 +732,10 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         // Comprimir y proteger
         val pack = ArrayList<ActionSheet.Act>()
         pack += A("zip", L.t("Comprimir", "Compress"), Pal.text) { zip() }
-        if (one && Extract.canExtract(f1.name)) {
-            pack += A("extract", L.t("Extraer aquí", "Extract here"), Pal.text, done { extract(f1.file) })
-            pack += A("extract", L.t("Extraer a...", "Extract to..."), Pal.text) { FolderPicker.pick(a, L.t("Extraer a", "Extract to"), dir) { d -> exitSelection(); extract(f1.file, d) } }
+        val arcs = sel.filter { !it.isDir && Extract.canExtract(it.name) }.map { it.file }
+        if (arcs.isNotEmpty()) {
+            pack += A("extract", L.t("Extraer aquí", "Extract here"), Pal.text, done { extractMany(arcs, null) })
+            pack += A("extract", L.t("Extraer a...", "Extract to..."), Pal.text) { FolderPicker.pick(a, L.t("Extraer a", "Extract to"), dir) { d -> exitSelection(); extractMany(arcs, d) } }
         }
         if (locked.isNotEmpty() && locked.size == sel.size) pack += A("unlock", L.t("Descifrar", "Decrypt"), Pal.text) { decryptDialog(locked.map { it.file }) }
         else if (locked.isEmpty() && sel.none { it.isDir }) pack += A("lock", L.t("Cifrar", "Encrypt"), Pal.text) { encryptDialog(fs) }
@@ -899,6 +900,18 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
                 if (err == null) Snack.show(view, L.t("Creado: ", "Created: ") + dest.name)
                 else if (err !is Cancelled) Snack.show(view, L.t("Error: ", "Error: ") + (err.message ?: ""))
             }
+        }
+    }
+
+    /** Extraer uno o varios archivos (cada uno en su carpeta) */
+    private fun extractMany(arcs: List<File>, dest: File?) {
+        if (arcs.size == 1) { extract(arcs[0], dest); return }
+        val outs = ArrayList<File>(); val bad = ArrayList<String>()
+        Ops.run(a, L.t("Extrayendo ${arcs.size} archivos", "Extracting ${arcs.size} files"), { job ->
+            for (z in arcs) { job.check(); try { outs.add(Extract.run(z, dest ?: z.parentFile ?: continue, job)) } catch (e: Cancelled) { throw e } catch (_: Exception) { bad.add(z.name) } }
+        }) { _ ->
+            Ops.scan(ctx, outs); refresh()
+            Snack.show(view, L.t("Se extrajeron ${outs.size}", "${outs.size} extracted") + (if (bad.isNotEmpty()) L.t(". No se pudo: ", ". Couldn't: ") + bad.joinToString(", ") else ""))
         }
     }
 

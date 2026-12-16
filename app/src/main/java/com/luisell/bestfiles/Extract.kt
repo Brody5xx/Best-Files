@@ -17,8 +17,11 @@ import java.io.InputStream
 object Extract {
     fun canExtract(name: String): Boolean {
         val n = name.lowercase()
-        return listOf(".zip", ".rar", ".7z", ".tar", ".tgz", ".gz", ".bz2", ".xz").any { n.endsWith(it) }
+        return listOf(".zip", ".rar", ".7z", ".tar", ".tgz", ".gz", ".bz2", ".xz").any { n.endsWith(it) } || zipLike.any { n.endsWith(it) }
     }
+
+    /** Archivos que por dentro son un ZIP (APK, documentos de Office, libros...) */
+    private val zipLike = listOf(".apk", ".apks", ".xapk", ".apkm", ".aab", ".jar", ".epub", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".cbz")
 
     private fun baseName(name: String): String {
         val n = name.lowercase()
@@ -43,7 +46,7 @@ object Extract {
 
     fun run(arc: File, parent: File, job: Job): File {
         val n = arc.name.lowercase()
-        if (n.endsWith(".zip")) return Ops.unzip(arc, parent, job)
+        if (n.endsWith(".zip") || zipLike.any { n.endsWith(it) }) return Ops.unzip(arc, parent, job)
         val single = (n.endsWith(".gz") && !n.endsWith(".tar.gz")) || (n.endsWith(".bz2") && !n.endsWith(".tar.bz2")) || (n.endsWith(".xz") && !n.endsWith(".tar.xz"))
         if (single) {
             val out = Ops.unique(parent, baseName(arc.name))
