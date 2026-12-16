@@ -19,3 +19,8 @@
 -dontwarn com.github.junrar.**
 -keep class dadb.** { *; }
 -dontwarn dadb.**
+-keep class net.sf.sevenzipjbinding.** { *; }
+-dontwarn net.sf.sevenzipjbinding.**
+-keep class com.tom_roush.** { *; }
+-dontwarn com.tom_roush.**
+-dontwarn com.gemalto.jp2.**

@@ -133,18 +133,19 @@ class MainActivity : Activity() {
         Prefs.init(this); Vault.init(this); History.init(this); L.update(); Pal.update(this)
         TempMedia.start(this)
         if (hasAccess()) Backup.auto(this)
+        StorageAlert.schedule(this)
         paintBars()
         host = FrameLayout(this).apply { setBackgroundColor(Pal.bg) }
         setContentView(host)
         if (hasAccess()) start() else showWelcome()
         // abierto desde un acceso directo de la pantalla de inicio
-        if (hasAccess() && (intent?.getStringExtra("openPath") != null || intent?.getStringExtra("openDir") != null)) host.post { onNewIntent(intent) }
+        if (hasAccess() && (intent?.getStringExtra("openPath") != null || intent?.getStringExtra("openDir") != null || intent?.getBooleanExtra("cleaner", false) == true || intent?.getBooleanExtra("analyzer", false) == true || intent?.getBooleanExtra("findremote", false) == true || intent?.getBooleanExtra("tvremote", false) == true)) host.post { onNewIntent(intent) }
         // la bóveda se cierra sola al apagar la pantalla
         registerReceiver(screenOff, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
 
     private val screenOff = object : android.content.BroadcastReceiver() {
-        override fun onReceive(c: Context?, i: Intent?) { Vault.unlocked = false; AppLock.need = true }
+        override fun onReceive(c: Context?, i: Intent?) { Vault.unlocked = false; AppLock.need = true; FolderLock.relock() }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -154,6 +155,15 @@ class MainActivity : Activity() {
         if (intent?.getBooleanExtra("tvremote", false) == true && hasAccess() && stack.lastOrNull() !is RemoteCtlScreen) {
             if (Adb.connected) push(RemoteCtlScreen(this)) else push(TvScreen(this))
         }
+        intent?.getStringExtra("signPdf")?.let { p -> intent.removeExtra("signPdf"); val f = File(p); if (hasAccess() && f.exists()) push(PdfSignScreen(this, f)) }
+        if (intent?.getBooleanExtra("findremote", false) == true && hasAccess()) {
+            intent.removeExtra("findremote")
+            if (stack.lastOrNull() !is RemoteCtlScreen) push(if (Adb.connected) RemoteCtlScreen(this) else TvScreen(this))
+            // se conecta a la caja si hace falta y hace sonar el control
+            Ops.io.execute { Scenes.ensureAdb(this, 2); Ops.main.post { (stack.lastOrNull()?.view as? android.view.ViewGroup)?.let { FindRemote.start(this, it) } } }
+        }
+        if (intent?.getBooleanExtra("cleaner", false) == true && hasAccess()) { intent.removeExtra("cleaner"); if (stack.lastOrNull() !is CleanerScreen) push(CleanerScreen(this)) }
+        if (intent?.getBooleanExtra("analyzer", false) == true && hasAccess()) { intent.removeExtra("analyzer"); push(AnalyzerScreen(this, Storage.root)) }
         intent?.getStringExtra("openDir")?.let { p -> intent.removeExtra("openDir"); val f = File(p); if (hasAccess() && f.isDirectory) push(FilesScreen(this, Mode.Folder(f))) }
         intent?.getStringExtra("openPath")?.let { p -> intent.removeExtra("openPath"); val f = File(p); if (hasAccess()) {
             if (!f.exists()) toast(L.t("Ese archivo ya no existe", "That file no longer exists"))
@@ -167,7 +177,7 @@ class MainActivity : Activity() {
         if (intent?.getBooleanExtra("timers", false) == true && hasAccess() && stack.lastOrNull() !is TimersScreen) push(TimersScreen(this))
     }
 
-    override fun onUserLeaveHint() { super.onUserLeaveHint(); Vault.unlocked = false; AppLock.need = true }
+    override fun onUserLeaveHint() { super.onUserLeaveHint(); Vault.unlocked = false; AppLock.need = true; FolderLock.relock() }
 
     override fun onDestroy() { super.onDestroy(); try { unregisterReceiver(screenOff) } catch (_: Exception) {} }
 
@@ -598,7 +608,7 @@ class HomeScreen(a: MainActivity) : Screen(a) {
     private fun showRecent(list: List<FItem>) {
         recentRow.removeAllViews()
         recentTitle.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
-        list.forEachIndexed { i, it ->
+        list.filter { FolderLock.visible(it.file) }.forEachIndexed { i, it ->
             val box = a.vbox().apply { background = ripple(null, 16f); setPadding(3.dp, 3.dp, 3.dp, 3.dp) }
             val frame = FrameLayout(a).apply { background = round(it.kind.color and 0x00FFFFFF or 0x24000000, 16f) }
             val icon = ImageView(a).apply { setImageDrawable(Ic(it.kind.icon, it.kind.color)) }
@@ -785,6 +795,24 @@ class SettingsScreen(a: MainActivity) : Screen(a) {
         })
         dc.addView(nr, lp(MATCH, WRAP))
         col.addView(dc, lp(MATCH, WRAP))
+
+        // aviso de memoria llena
+        col.addView(head("chart", L.t("Memoria del teléfono", "Phone storage")))
+        val mc = a.vbox().apply { background = round(Pal.card, 20f); setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
+        val mr = a.hbox().apply { setPadding(12.dp, 8.dp, 8.dp, 8.dp) }
+        val mt = a.vbox()
+        val (free, total) = StorageAlert.space()
+        mt.addView(a.label(L.t("Avisarme si se está llenando", "Warn me when it's filling up"), 15.5f, Pal.text), lp(MATCH, WRAP))
+        mt.addView(a.label(L.t("Cuando quede menos del 10 % o menos de 3 GB. Ahora: ", "When less than 10% or 3 GB is left. Now: ") + fmtSize(free) + L.t(" libres de ", " free of ") + fmtSize(total), 12.5f, if (StorageAlert.low(free, total)) Pal.danger else Pal.sub), lp(MATCH, WRAP).m(t = 2.dp))
+        mr.addView(mt, lp(0, WRAP, 1f))
+        mr.addView(Switch(a).apply {
+            isChecked = StorageAlert.on
+            thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.accent, if (Pal.dark) 0xFFB0B6C2.toInt() else Color.WHITE))
+            trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.accentSoft or 0x66000000, Pal.line))
+            setOnCheckedChangeListener { _, c -> StorageAlert.on = c; StorageAlert.schedule(a); if (c) Ops.io.execute { StorageAlert.check(a) } }
+        })
+        mc.addView(mr, lp(MATCH, WRAP))
+        col.addView(mc, lp(MATCH, WRAP))
 
         // copia de los ajustes
         col.addView(head("upload", L.t("Copia de tus ajustes", "Backup of your settings")))

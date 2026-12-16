@@ -294,6 +294,8 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
 
     /** dirAnim: 1 = entrar, -1 = salir, 0 = solo refrescar */
     fun loadFolder(d: File, dirAnim: Int) {
+        // carpeta protegida: primero el PIN o la huella
+        if (FolderLock.needs(d)) { FolderLock.ask(a, d, { loadFolder(d, dirAnim) }) { if (dir == null) a.pop() }; return }
         // al cambiar de carpeta se limpia la búsqueda de esta sección
         filterField?.let { if (it.text.isNotEmpty() && dir != d) it.setText("") }
         val g = ++gen
@@ -701,6 +703,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             open += A("file", L.t("Abrir como", "Open as"), Pal.text) { Open.asType(a, f1.file) }
         }
         if (one && f1.isDir) open += A("folder", L.t("Abrir", "Open"), Pal.text, done { a.push(FilesScreen(a, Mode.Folder(f1.file))) })
+        if (one && !f1.isDir && extOf(f1.name) == "pdf") open += A("edit", L.t("Llenar y firmar", "Fill and sign"), Pal.text, done { a.push(PdfSignScreen(a, f1.file)) })
         if (isApk) open += A("download", L.t("Instalar", "Install"), Pal.text, done { fs.forEach { PhoneInstall.install(a, it) } })
         if (one && !isFolder) open += A("folder", L.t("Ir a la carpeta", "Go to folder"), Pal.text, done { f1.file.parentFile?.let { a.push(FilesScreen(a, Mode.Folder(it))) } })
         if (one && f1.isDir && tabs != null) open += A("tabs", L.t("Abrir en pestaña nueva", "Open in new tab"), Pal.text, done { tabs?.add(f1.file) })
@@ -739,6 +742,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         if (!isTrash) org += A("tag", L.t("Etiqueta y nota", "Tag and note"), Pal.text, done { Tags.edit(a, fs) { adapter.notifyDataSetChanged() } })
         if (isVault) org += A("download", L.t("Sacar de la bóveda", "Out of the vault"), Pal.text, done { transfer(fs, File(Storage.root, "Download").apply { mkdirs() }, true) })
         else org += A("lock", L.t("A la bóveda", "To the vault"), Pal.text, done { Vault.moveIn(a, fs) { err -> refresh(); if (err == null) Snack.show(view, L.t("Guardado en la bóveda", "Moved to the vault"), L.t("Abrir", "Open")) { Vault.open(a) } } })
+        if (sel.all { it.isDir } && !isVault && !isTrash) org += A(if (sel.all { FolderLock.isLockedDir(it.file) }) "unlock" else "finger", if (sel.all { FolderLock.isLockedDir(it.file) }) L.t("Quitar protección", "Remove protection") else L.t("Proteger con PIN", "Protect with PIN"), Pal.text, done { FolderLock.toggle(a, fs, view) { refresh() } })
 
         // Comprimir y proteger
         val pack = ArrayList<ActionSheet.Act>()
@@ -752,6 +756,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         else if (locked.isEmpty() && sel.none { it.isDir }) pack += A("lock", L.t("Cifrar", "Encrypt"), Pal.text) { encryptDialog(fs) }
         if (sel.any { it.kind == Kind.IMAGE || it.kind == Kind.VIDEO }) pack += A("shrink", L.t("Reducir tamaño", "Reduce size"), Pal.text, done { MediaTools.compress(a, sel.filter { it.kind == Kind.IMAGE || it.kind == Kind.VIDEO }.map { it.file }, view) { refresh() } })
         if (sel.all { it.kind == Kind.IMAGE }) pack += A("pdf", L.t("Fotos a PDF", "Photos to PDF"), Pal.text, done { MediaTools.photosToPdf(a, fs, view) { refresh() } })
+        if (sel.any { !it.isDir && (Convert.isImage(it.file) || Convert.isVideo(it.file)) }) pack += A("refresh", L.t("Convertir", "Convert"), Pal.text, done { Convert.menu(a, fs.filter { it.isFile }, view) { refresh() } })
 
         // Información
         val info = ArrayList<ActionSheet.Act>()
@@ -917,13 +922,26 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
     /** Extraer uno o varios archivos (cada uno en su carpeta) */
     private fun extractMany(arcs: List<File>, dest: File?) {
         if (arcs.size == 1) { extract(arcs[0], dest); return }
-        val outs = ArrayList<File>(); val bad = ArrayList<String>()
+        val outs = ArrayList<File>(); val bad = ArrayList<String>(); val locked = ArrayList<File>()
         Ops.run(a, L.t("Extrayendo ${arcs.size} archivos", "Extracting ${arcs.size} files"), { job ->
-            for (z in arcs) { job.check(); try { outs.add(Extract.run(z, dest ?: z.parentFile ?: continue, job)) } catch (e: Cancelled) { throw e } catch (_: Exception) { bad.add(z.name) } }
+            for (z in arcs) { job.check(); try { outs.add(Extract.run(z, dest ?: z.parentFile ?: continue, job)) } catch (e: Cancelled) { throw e } catch (e: NeedPassword) { locked.add(z) } catch (_: Exception) { bad.add(z.name) } }
         }) { _ ->
+            // los que tienen contraseña: se preguntan uno por uno al final
+            locked.firstOrNull()?.let { z -> askArchivePassword(z, false) { extract(z, dest) } }
             Ops.scan(ctx, outs); refresh()
             Snack.show(view, L.t("Se extrajeron ${outs.size}", "${outs.size} extracted") + (if (bad.isNotEmpty()) L.t(". No se pudo: ", ". Couldn't: ") + bad.joinToString(", ") else ""))
         }
+    }
+
+    /** Pide la contraseña de un comprimido y lo intenta otra vez */
+    private fun askArchivePassword(z: File, wrong: Boolean, again: () -> Unit) {
+        val et = pwField(L.t("Contraseña", "Password"))
+        if (wrong) et.error = L.t("Esa no era. Prueba otra vez.", "That wasn't it. Try again.")
+        Dlg(ctx).title(z.name).message(L.t("Este archivo tiene contraseña. Escríbela para sacar lo que tiene adentro.", "This file has a password. Type it to extract what's inside."))
+            .add(et, lp(MATCH, WRAP).m(t = 6.dp))
+            .btn(L.t("Cancelar", "Cancel"), Pal.sub) { Extract.passwords.remove(z.absolutePath) }
+            .btn(L.t("Extraer", "Extract")) { Extract.passwords[z.absolutePath] = et.text.toString(); again() }.show()
+        et.requestFocus()
     }
 
     private fun extract(z: File, dest: File? = null) {
@@ -933,7 +951,8 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             out?.let { Ops.scan(ctx, listOf(it)) }
             refresh()
             if (err != null) {
-                if (err !is Cancelled) Snack.show(view, L.t("No se pudo extraer: ", "Couldn't extract: ") + (err.message ?: ""))
+                if (err is NeedPassword) askArchivePassword(z, err.wrong) { extract(z, dest) }
+                else if (err !is Cancelled) Snack.show(view, L.t("No se pudo extraer: ", "Couldn't extract: ") + (err.message ?: ""))
                 return@run
             }
             val o = out ?: return@run

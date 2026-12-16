@@ -43,8 +43,8 @@ class FileAdapter(
         return l.filter { f -> val n = norm(f.name); words.all { n.contains(it) } }
     }
     private fun refilter() { items.clear(); items.addAll(match(all)); notifyDataSetChanged() }
-    fun setItems(list: List<FItem>) { val c = ArrayList(list); all.clear(); all.addAll(c); refilter() }
-    fun appendItems(list: List<FItem>) { all.addAll(list); val m = match(list); val start = items.size; items.addAll(m); notifyItemRangeInserted(start, m.size) }
+    fun setItems(list: List<FItem>) { val c = list.filter { FolderLock.visible(it.file) }; all.clear(); all.addAll(c); refilter() }
+    fun appendItems(list0: List<FItem>) { val list = list0.filter { FolderLock.visible(it.file) }; all.addAll(list); val m = match(list); val start = items.size; items.addAll(m); notifyItemRangeInserted(start, m.size) }
     fun selectedItems() = items.filter { it.path in selected }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -145,7 +145,7 @@ class FileAdapter(
     }
 
     private fun defaultSub(it: FItem): String =
-        if (it.isDir) (if (it.count >= 0) fmtItems(it.count) + "  ·  " else "") + fmtDate(it.modified)
+        if (it.isDir) (if (FolderLock.isLockedDir(it.file)) L.t("Protegida  ·  ", "Protected  ·  ") else "") + (if (it.count >= 0) fmtItems(it.count) + "  ·  " else "") + fmtDate(it.modified)
         else fmtSize(it.size) + "  ·  " + fmtDate(it.modified)
 }
 

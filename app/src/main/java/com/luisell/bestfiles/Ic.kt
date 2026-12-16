@@ -169,6 +169,8 @@ class Ic(val name: String, var color: Int, private val sw: Float = 1.8f) : Drawa
             "shrink" -> { path { moveTo(4f, 9f); lineTo(9f, 9f); lineTo(9f, 4f) }; ln(9f, 9f, 3.5f, 3.5f); path { moveTo(20f, 15f); lineTo(15f, 15f); lineTo(15f, 20f) }; ln(15f, 15f, 20.5f, 20.5f); path { moveTo(15f, 4f); lineTo(15f, 9f); lineTo(20f, 9f) }; ln(15f, 9f, 20.5f, 3.5f); path { moveTo(9f, 20f); lineTo(9f, 15f); lineTo(4f, 15f) }; ln(9f, 15f, 3.5f, 20.5f) }
             "gallery" -> { rr(6f, 3f, 21f, 16f, 2.2f); path { moveTo(3f, 7f); lineTo(3f, 19f); quadTo(3f, 21f, 5f, 21f); lineTo(17f, 21f) }; path { moveTo(7f, 14f); lineTo(11f, 10f); lineTo(14f, 13f); lineTo(16f, 11f); lineTo(20f, 15f) }; circ(16f, 7f, 1.4f) }
             "tag" -> { path { moveTo(3.5f, 11f); lineTo(3.5f, 4.5f); quadTo(3.5f, 3.5f, 4.5f, 3.5f); lineTo(11f, 3.5f); lineTo(20.5f, 13f); lineTo(13f, 20.5f); close() }; circ(8f, 8f, 1.5f) }
+            "undo" -> path { moveTo(8f, 5f); lineTo(4f, 9f); lineTo(8f, 13f); moveTo(4f, 9f); lineTo(14.5f, 9f); quadTo(20f, 9f, 20f, 14f); quadTo(20f, 19f, 14.5f, 19f); lineTo(9f, 19f) }
+            "redo" -> path { moveTo(16f, 5f); lineTo(20f, 9f); lineTo(16f, 13f); moveTo(20f, 9f); lineTo(9.5f, 9f); quadTo(4f, 9f, 4f, 14f); quadTo(4f, 19f, 9.5f, 19f); lineTo(15f, 19f) }
             "textsize" -> { path { moveTo(3f, 19f); lineTo(8f, 6f); lineTo(13f, 19f) }; ln(5f, 14.5f, 11f, 14.5f); path { moveTo(14f, 19f); lineTo(17.5f, 10f); lineTo(21f, 19f) }; ln(15.3f, 16f, 19.7f, 16f) }
             else -> fileShape()
         }

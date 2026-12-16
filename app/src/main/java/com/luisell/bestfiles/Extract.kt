@@ -13,8 +13,62 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 
+/** El comprimido tiene contraseña (wrong = la que pusiste no sirve) */
+class NeedPassword(val arc: File, val wrong: Boolean) : IOException(if (wrong) L.t("La contraseña no es correcta", "Wrong password") else L.t("Este archivo tiene contraseña", "This file has a password"))
+
 /** Extraer comprimidos: ZIP, RAR, 7z, TAR, GZ, BZ2, XZ */
 object Extract {
+    /** Contraseñas que el usuario escribió (por archivo), solo mientras la app está abierta */
+    val passwords = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    @Volatile private var nativeOk: Boolean? = null
+    /** El motor de 7-Zip (código nativo). En algunos aparatos raros podría no cargar: entonces se usa el plan B. */
+    fun native(): Boolean {
+        nativeOk?.let { return it }
+        val ok = try { net.sf.sevenzipjbinding.SevenZip.initSevenZipFromPlatformJAR(); true } catch (_: Throwable) { false }
+        nativeOk = ok; return ok
+    }
+
+    /** Extrae con el motor de 7-Zip: RAR (también RAR5), 7z y ZIP, con o sin contraseña */
+    fun with7z(arc: File, out: File, job: Job) {
+        val pw = passwords[arc.absolutePath]
+        var asked = false
+        java.io.RandomAccessFile(arc, "r").use { raf ->
+            val cb = object : net.sf.sevenzipjbinding.IArchiveOpenCallback, net.sf.sevenzipjbinding.ICryptoGetTextPassword {
+                override fun setTotal(files: Long?, bytes: Long?) {}
+                override fun setCompleted(files: Long?, bytes: Long?) {}
+                override fun cryptoGetTextPassword(): String { if (pw == null) { asked = true; throw net.sf.sevenzipjbinding.SevenZipException("password") }; return pw }
+            }
+            val ia = try { net.sf.sevenzipjbinding.SevenZip.openInArchive(null, net.sf.sevenzipjbinding.impl.RandomAccessFileInStream(raf), cb) }
+                catch (e: net.sf.sevenzipjbinding.SevenZipException) {
+                    if (asked) throw NeedPassword(arc, false)
+                    if (pw != null) throw NeedPassword(arc, true)
+                    throw IOException(L.t("El archivo está dañado o no se reconoce", "The file is damaged or not recognized"))
+                }
+            ia.use { a ->
+                val items = a.simpleInterface.archiveItems
+                job.total = items.sumOf { (it.size ?: 0L).coerceAtLeast(0L) }
+                for (it in items) {
+                    job.check()
+                    val f = safe(out, (it.path ?: continue).replace('\\', '/')) ?: continue
+                    if (it.isFolder) { f.mkdirs(); continue }
+                    if (it.isEncrypted && pw == null) throw NeedPassword(arc, false)
+                    f.parentFile?.mkdirs(); job.current = f.name
+                    var cancelled = false
+                    val res = FileOutputStream(f).use { o ->
+                        it.extractSlow({ data -> if (job.cancel) { cancelled = true; throw net.sf.sevenzipjbinding.SevenZipException("cancel") }; o.write(data); job.done += data.size; data.size }, pw ?: "")
+                    }
+                    if (cancelled) throw Cancelled()
+                    if (res != net.sf.sevenzipjbinding.ExtractOperationResult.OK) {
+                        f.delete()
+                        if (it.isEncrypted || res.name.contains("PASSWORD")) throw NeedPassword(arc, pw != null)
+                        throw IOException(L.t("Parte dañada: ", "Damaged part: ") + f.name)
+                    }
+                    it.lastWriteTime?.let { d -> f.setLastModified(d.time) }
+                }
+            }
+        }
+    }
     fun canExtract(name: String): Boolean {
         val n = name.lowercase()
         return listOf(".zip", ".rar", ".7z", ".tar", ".tgz", ".gz", ".bz2", ".xz").any { n.endsWith(it) } || zipLike.any { n.endsWith(it) }
@@ -46,7 +100,15 @@ object Extract {
 
     fun run(arc: File, parent: File, job: Job): File {
         val n = arc.name.lowercase()
-        if (n.endsWith(".zip") || zipLike.any { n.endsWith(it) }) return Ops.unzip(arc, parent, job)
+        if (n.endsWith(".zip") || zipLike.any { n.endsWith(it) }) {
+            // ¿tiene contraseña? (se mira solo el índice del ZIP, es rápido)
+            val locked = try { org.apache.commons.compress.archivers.zip.ZipFile(arc).use { z -> z.entries.asSequence().any { it.generalPurposeBit.usesEncryption() } } } catch (_: Exception) { false }
+            if (!locked && passwords[arc.absolutePath] == null) return Ops.unzip(arc, parent, job)
+            if (!native()) throw IOException(L.t("Este ZIP tiene contraseña y tu teléfono no puede abrirlo", "This ZIP has a password and your phone can't open it"))
+            val out = Ops.unique(parent, arc.name.substringBeforeLast('.')); out.mkdirs()
+            try { with7z(arc, out, job) } catch (e: Throwable) { out.deleteRecursively(); throw e }
+            return out
+        }
         val single = (n.endsWith(".gz") && !n.endsWith(".tar.gz")) || (n.endsWith(".bz2") && !n.endsWith(".tar.bz2")) || (n.endsWith(".xz") && !n.endsWith(".tar.xz"))
         if (single) {
             val out = Ops.unique(parent, baseName(arc.name))
@@ -57,6 +119,7 @@ object Extract {
         val out = Ops.unique(parent, baseName(arc.name)); out.mkdirs()
         try {
             when {
+                (n.endsWith(".rar") || n.endsWith(".7z")) && native() -> with7z(arc, out, job)
                 n.endsWith(".7z") -> SevenZFile(arc).use { z ->
                     job.total = z.entries.sumOf { maxOf(it.size, 0L) }
                     while (true) {
@@ -101,7 +164,7 @@ object Extract {
                     }
                 }
             }
-        } catch (e: Throwable) { if (e is Cancelled || (out.list()?.isEmpty() != false)) out.deleteRecursively(); throw e }
+        } catch (e: Throwable) { if (e is Cancelled || e is NeedPassword || (out.list()?.isEmpty() != false)) out.deleteRecursively(); throw e }
         return out
     }
 

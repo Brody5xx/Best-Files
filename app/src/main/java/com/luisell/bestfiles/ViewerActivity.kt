@@ -108,6 +108,10 @@ class ViewerActivity : Activity() {
         bar.addView(col, lp(0, WRAP, 1f).m(l = 4.dp))
         bar.addView(iconBtn("textsize", Color.WHITE) { DocView.textSize = if (DocView.textSize >= 22f) 14f else DocView.textSize + 2f; show(kindOf(fname, false), 0); toast(L.t("Tamaño de letra: ", "Text size: ") + DocView.textSize.toInt()) }.apply { tag = "textsize" })
         bar.addView(iconBtn("edit", Color.WHITE) { if (editing) save() else startEdit() }.apply { tag = "edit" })
+        bar.addView(iconBtn("edit", Color.WHITE) {
+            // llenar y firmar: se abre en la pantalla principal de Best Files
+            startActivity(Intent(this, MainActivity::class.java).putExtra("signPdf", file.absolutePath).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)); finish()
+        }.apply { tag = "sign" })
         bar.addView(iconBtn("tv", Color.WHITE) { Cast.show(this, file) }.apply { tag = "tv" })
         bar.addView(iconBtn("share", Color.WHITE) { Open.share(this, listOf(file)) })
         bar.addView(iconBtn("open", Color.WHITE) { Open.with(this, file, true) })
@@ -120,12 +124,14 @@ class ViewerActivity : Activity() {
         titleT.text = fname
         (top as? android.view.ViewGroup)?.findViewWithTag<View>("textsize")?.visibility = if (DocView.canOpen(fname)) View.VISIBLE else View.GONE
         (top as? android.view.ViewGroup)?.findViewWithTag<View>("edit")?.visibility = if (!readOnly && (kindOf(fname, false) == Kind.TEXT || file.length() == 0L)) View.VISIBLE else View.GONE
+        (top as? android.view.ViewGroup)?.findViewWithTag<View>("sign")?.visibility = if (!readOnly && kindOf(fname, false) == Kind.PDF && intent.getStringExtra("path")?.startsWith(cacheDir.absolutePath) != true) View.VISIBLE else View.GONE
         (top as? android.view.ViewGroup)?.findViewWithTag<View>("tv")?.visibility = kindOf(fname, false).let { if (it == Kind.IMAGE || it == Kind.VIDEO || it == Kind.AUDIO) View.VISIBLE else View.GONE }
         countT.text = (if (siblings.size > 1) "${index + 1} / ${siblings.size}  ·  " else "") + fmtSize(file.length())
     }
 
     private fun clearContent() {
         player?.release(); player = null
+        video?.release(); video = null
         root.removeCallbacks(tick)
         for (i in root.childCount - 1 downTo 0) if (root.getChildAt(i) != top) root.removeViewAt(i)
     }
@@ -193,21 +199,11 @@ class ViewerActivity : Activity() {
     }
 
     // ---------- Video ----------
+    private var video: VideoPlayer? = null
     private fun videoView(): View {
-        val box = FrameLayout(this)
-        val vv = VideoView(this)
-        box.addView(vv, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER))
-        val mc = MediaController(this)
-        mc.setAnchorView(vv)
-        vv.setMediaController(mc)
-        vv.setVideoPath(file.absolutePath)
-        vv.setOnPreparedListener { vv.start(); mc.show(2500) }
-        vv.setOnErrorListener { _, _, _ ->
-            box.addView(label(L.t("Este video no se puede reproducir aquí", "This video can't be played here"), 15f, Color.WHITE), FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
-            true
-        }
-        box.setOnClickListener { toggleUi(); if (mc.isShowing) mc.hide() else mc.show(3000) }
-        return box
+        val v = VideoPlayer(this, file) { show -> if (show != uiShown) toggleUi() }
+        video = v
+        return v.view
     }
 
     // ---------- Música ----------
@@ -360,15 +356,27 @@ class ViewerActivity : Activity() {
     }
 
     // ---------- Texto ----------
+    private var code: CodeEdit? = null
+    private var tools: View? = null
+    private var findBar: View? = null
+
     private fun textView(): View {
         val bg = if (Pal.dark) 0xFF0F1115.toInt() else 0xFFFAFAFC.toInt()
-        val sv = ScrollView(this).apply { setBackgroundColor(bg) }
-        val tv = label("", 14f, Pal.text).apply {
-            setTextIsSelectable(true); setLineSpacing(0f, 1.25f); setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom + 4.dp)
-            setPadding(18.dp, 78.dp, 18.dp, 40.dp)
-            if (extOf(file.name) !in setOf("txt", "md", "srt", "csv")) typeface = Typeface.MONOSPACE
+        val box = FrameLayout(this).apply { setBackgroundColor(bg) }
+        val sv = ScrollView(this).apply { isFillViewport = true }
+        val ce = CodeEdit(this, extOf(file.name)).apply {
+            textSize = 14f; setTextColor(Pal.text); background = null; gravity = Gravity.TOP or Gravity.START
+            setLineSpacing(0f, 1.25f)
+            setBasePadding(10.dp, 78.dp, 16.dp, 140.dp)
+            numbers = Prefs.sp.getBoolean("txt_numbers", true)
+            if (extOf(file.name) in setOf("txt", "md", "srt", "csv")) typeface = Typeface.DEFAULT
+            readOnlyMode(this)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            onChanged = { dirty = true; paintTools() }
         }
-        sv.addView(tv)
+        sv.addView(ce, FrameLayout.LayoutParams(MATCH, WRAP))
+        box.addView(sv, FrameLayout.LayoutParams(MATCH, MATCH))
+        box.addView(buildTools(), FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
         (top as? View)?.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xE6000000.toInt(), 0x99000000.toInt()))
         val f = file
         Ops.io.execute {
@@ -379,37 +387,95 @@ class ViewerActivity : Activity() {
                 String(bytes, Charsets.UTF_8) + if (f.length() > max) L.t("\n\n… (archivo muy largo, se muestra solo el principio)", "\n\n… (very long file, only the beginning is shown)") else ""
             } catch (e: Exception) { L.t("No se pudo leer el archivo", "Couldn't read the file") }
             Ops.main.post {
-                tv.text = txt; textLoaded = true
+                ce.setText(txt); ce.resetHistory(); dirty = false; ce.paintSyntax(); textLoaded = true; paintTools()
                 if (intent.getBooleanExtra("edit", false) && !editing) startEdit()
             }
         }
-        readView = tv; textScroll = sv
-        return sv
+        code = ce; textScroll = sv
+        return box
+    }
+
+    private fun readOnlyMode(e: CodeEdit) {
+        e.showSoftInputOnFocus = false; e.isCursorVisible = false; e.setTextIsSelectable(true)
+        e.keyListener = null
+    }
+
+    // barra de abajo: deshacer, rehacer, buscar, ir a línea, números
+    private val undoB by lazy { iconBtn("undo", Color.WHITE) { code?.undo() } }
+    private val redoB by lazy { iconBtn("redo", Color.WHITE) { code?.redo() } }
+    private fun buildTools(): View {
+        val col = vbox()
+        val fb = vbox().apply { background = round(0xF2202229.toInt(), 18f); setPadding(10.dp, 8.dp, 10.dp, 8.dp); visibility = View.GONE; elevation = 8f.dp }
+        val q = inputField("", L.t("Buscar", "Find")).apply { setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt()); background = round(0x33FFFFFF, 12f); setPadding(12.dp, 10.dp, 12.dp, 10.dp); isSingleLine = true }
+        val cnt = label("", 12.5f, 0xCCFFFFFF.toInt())
+        val r1 = hbox().apply { gravity = Gravity.CENTER_VERTICAL }
+        r1.addView(q, lp(0, WRAP, 1f)); r1.addView(cnt, lp(WRAP, WRAP).m(l = 8.dp, r = 4.dp))
+        r1.addView(iconBtn("up", Color.WHITE) { code?.next(-1); cnt.text = pos() })
+        r1.addView(iconBtn("chev", Color.WHITE) { code?.next(1); cnt.text = pos() }.apply { rotation = 90f })
+        fb.addView(r1, lp(MATCH, WRAP))
+        val rep = inputField("", L.t("Reemplazar con", "Replace with")).apply { setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt()); background = round(0x33FFFFFF, 12f); setPadding(12.dp, 10.dp, 12.dp, 10.dp); isSingleLine = true }
+        val r2 = hbox().apply { gravity = Gravity.CENTER_VERTICAL; tag = "rep" }
+        r2.addView(rep, lp(0, WRAP, 1f))
+        fun small(t: String, go: () -> Unit) = label(t, 13.5f, Color.WHITE, true).apply { setPadding(12.dp, 10.dp, 12.dp, 10.dp); background = ripple(round(0x33FFFFFF, 12f), 12f); setOnClickListener { go() } }
+        r2.addView(small(L.t("Uno", "One")) { if (!editing) startEdit(); code?.replaceCurrent(rep.text.toString()); cnt.text = pos() }, lp(WRAP, WRAP).m(l = 6.dp))
+        r2.addView(small(L.t("Todos", "All")) { if (!editing) startEdit(); val n = code?.replaceAll(rep.text.toString()) ?: 0; toast(L.t("$n reemplazados", "$n replaced")); cnt.text = pos() }, lp(WRAP, WRAP).m(l = 6.dp))
+        fb.addView(r2, lp(MATCH, WRAP).m(t = 8.dp))
+        q.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { code?.find(s.toString()); cnt.text = pos() }
+        })
+        q.setOnEditorActionListener { _, _, _ -> code?.next(1); cnt.text = pos(); true }
+        findBar = fb
+        col.addView(fb, lp(MATCH, WRAP).m(10.dp, 0, 10.dp, 8.dp))
+        val bar = hbox().apply { gravity = Gravity.CENTER; background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xE6000000.toInt(), 0x99000000.toInt())); setPadding(6.dp, 4.dp, 6.dp, 6.dp) }
+        bar.addView(undoB); bar.addView(redoB)
+        bar.addView(iconBtn("search", Color.WHITE) {
+            val show = fb.visibility != View.VISIBLE
+            fb.visibility = if (show) View.VISIBLE else View.GONE
+            if (show) { fb.alpha = 0f; fb.translationY = 20f.dp; fb.animate().alpha(1f).translationY(0f).setDuration(200).start(); q.requestFocus()
+                (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(q, 0) }
+            else code?.find("")
+        })
+        bar.addView(label(L.t("Ir a línea", "Go to line"), 13.5f, Color.WHITE, true).apply { setPadding(12.dp, 10.dp, 12.dp, 10.dp); background = ripple(null, 12f); setOnClickListener { goLine() } })
+        bar.addView(iconBtn("list", Color.WHITE) {
+            val c = code ?: return@iconBtn
+            c.numbers = !c.numbers; Prefs.sp.edit().putBoolean("txt_numbers", c.numbers).apply(); c.invalidate()
+            toast(if (c.numbers) L.t("Números de línea: sí", "Line numbers: on") else L.t("Números de línea: no", "Line numbers: off"))
+        })
+        col.addView(bar, lp(MATCH, WRAP))
+        tools = col
+        return col
+    }
+    private fun pos(): String { val c = code ?: return ""; return if (c.count() == 0) "0" else "${c.current + 1}/${c.count()}" }
+    private fun paintTools() {
+        undoB.alpha = if (code?.canUndo() == true) 1f else 0.35f
+        redoB.alpha = if (code?.canRedo() == true) 1f else 0.35f
+        findBar?.findViewWithTag<View>("rep")?.visibility = if (readOnly) View.GONE else View.VISIBLE
+    }
+
+    private fun goLine() {
+        val c = code ?: return
+        val et = inputField("", L.t("Número de línea (1 a ${c.lineCount()})", "Line number (1 to ${c.lineCount()})")).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER }
+        Dlg(this).title(L.t("Ir a la línea", "Go to line")).add(et).btn(L.t("Cancelar", "Cancel"), Pal.sub).btn(L.t("Ir", "Go")) { et.text.toString().toIntOrNull()?.let { c.goToLine(it) } }.show()
+        et.requestFocus()
     }
 
     private fun startEdit() {
         if (!textLoaded) return
         if (tooBig) { toast(L.t("El archivo es muy grande para editarlo aquí", "The file is too big to edit here")); return }
-        val sv = textScroll ?: return
-        val rv = readView ?: return
-        val et = android.widget.EditText(this).apply {
-            setText(rv.text); textSize = 15f; setTextColor(Pal.text); typeface = rv.typeface
-            background = null; gravity = Gravity.TOP or Gravity.START
-            setPadding(18.dp, 78.dp, 18.dp, 300.dp); setLineSpacing(0f, 1.25f)
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            addTextChangedListener(object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) { dirty = true }
-                override fun afterTextChanged(s: android.text.Editable?) {}
-            })
-        }
-        sv.removeAllViews(); sv.addView(et)
-        editBox = et; editing = true; dirty = false
+        if (readOnly) return
+        val et = code ?: return
+        et.keyListener = android.text.method.TextKeyListener.getInstance()
+        et.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        et.showSoftInputOnFocus = true; et.isCursorVisible = true; et.isFocusable = true; et.isFocusableInTouchMode = true
+        editBox = et; editing = true
         (top as? android.view.ViewGroup)?.findViewWithTag<ImageView>("edit")?.setImageDrawable(Ic("check", Color.WHITE, 2.4f))
         titleT.text = L.t("Editando: ", "Editing: ") + file.name
-        et.requestFocus(); et.setSelection(et.text.length)
+        et.requestFocus(); if (et.selectionStart <= 0) et.setSelection(et.text.length)
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(et, 0)
+        paintTools()
     }
 
     private fun save(close: Boolean = false) {
@@ -426,8 +492,7 @@ class ViewerActivity : Activity() {
         if (close) { finish(); return }
         editing = false
         (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(et.windowToken, 0)
-        readView?.text = text
-        textScroll?.let { it.removeAllViews(); it.addView(readView) }
+        code?.let { readOnlyMode(it) }
         (top as? android.view.ViewGroup)?.findViewWithTag<ImageView>("edit")?.setImageDrawable(Ic("edit", Color.WHITE))
         setTitle()
     }
@@ -468,12 +533,13 @@ class ViewerActivity : Activity() {
         if (AppLock.on && AppLock.need) finish()
     }
 
-    override fun onPause() { super.onPause(); if (isFinishing) player?.pause() }
+    override fun onPause() { super.onPause(); if (isFinishing) player?.pause(); video?.pause() }
 
     override fun onDestroy() {
         super.onDestroy()
         root.removeCallbacks(tick)
         player?.release(); player = null
+        video?.release(); video = null
         try { pdfExec.shutdownNow(); pdf?.let { synchronized(it) { it.close() } }; pfd?.close() } catch (_: Exception) {}
     }
 

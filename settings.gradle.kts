@@ -10,7 +10,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven("https://jitpack.io") { content { includeGroupByRegex("com\\.github\\.MuntashirAkon.*") } }
+        maven("https://jitpack.io") { content { includeGroupByRegex("com\\.github\\.(MuntashirAkon|omicronapps).*") } }
     }
 }
 rootProject.name = "BestFiles"

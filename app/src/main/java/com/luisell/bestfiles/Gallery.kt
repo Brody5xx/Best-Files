@@ -172,6 +172,7 @@ class GalleryScreen(a: MainActivity, private val album: File? = null) : Screen(a
                         val p = c.getString(0) ?: continue
                         val f = File(p)
                         if (album != null && f.parentFile?.absolutePath != album.absolutePath) continue
+                        if (!FolderLock.visible(f)) continue
                         val taken = c.getLong(3).takeIf { it > 0 } ?: (c.getLong(2) * 1000)
                         out.add(FItem(f, f.name, false, c.getLong(1), taken))
                     }

@@ -122,6 +122,7 @@ object PhotoIndex {
         val out = ArrayList<Hit>()
         val snap = synchronized(this) { map.values.toList() }
         for (e in snap) {
+            if (!FolderLock.visible(File(e.path))) continue
             var score = 0; var why = ""
             var all = true
             for (w in words) {

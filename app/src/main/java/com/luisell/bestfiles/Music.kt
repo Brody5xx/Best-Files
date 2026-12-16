@@ -323,7 +323,7 @@ class MusicScreen(a: MainActivity, private val title: String? = null, private va
                         val p = c.getString(0) ?: continue
                         if (p.contains("/.")) continue
                         val ar = c.getString(2)?.takeIf { it != "<unknown>" } ?: L.t("Desconocido", "Unknown")
-                        out.add(Song(File(p), c.getString(1) ?: File(p).nameWithoutExtension, ar, c.getString(3) ?: "", c.getLong(4)))
+                        if (FolderLock.visible(File(p))) out.add(Song(File(p), c.getString(1) ?: File(p).nameWithoutExtension, ar, c.getString(3) ?: "", c.getLong(4)))
                     }
                 }
             } catch (_: Exception) {}

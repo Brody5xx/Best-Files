@@ -79,6 +79,36 @@
             android:theme="@style/ViewerTheme"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
 
+        <service
+            android:name=".RemoteTile"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_remote"
+            android:label="Control TV"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".FindRemoteTile"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_find"
+            android:label="Buscar control"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".PowerTile"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_power"
+            android:label="Prender/Apagar TV"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
         <receiver android:name=".InstallReceiver" android:exported="false" />
         <receiver android:name=".TimerReceiver" android:exported="false">
             <intent-filter>

@@ -16,6 +16,8 @@ android {
         targetSdk = 34
         versionCode = buildNumber
         versionName = "1.0 (build $buildNumber)"
+        // solo los procesadores de teléfonos (la app pesa menos)
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     // Firma fija: cada APK nuevo se instala ENCIMA del anterior sin borrar nada
@@ -41,6 +43,8 @@ android {
     }
 
     packaging {
+        // las librerías nativas van comprimidas: el APK pesa menos al descargarlo
+        jniLibs.useLegacyPackaging = true
         resources.excludes += setOf("META-INF/versions/**", "META-INF/*.md", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES", "org/bouncycastle/pqc/**", "org/bouncycastle/x509/*.properties")
     }
 
@@ -88,6 +92,8 @@ dependencies {
     implementation("org.apache.commons:commons-compress:1.21")
     implementation("org.tukaani:xz:1.9")
     implementation("com.github.junrar:junrar:7.5.5")
+    // Motor de 7-Zip: RAR5, y ZIP/7z/RAR con contraseña
+    implementation("com.github.omicronapps:7-Zip-JBinding-4Android:Release-16.02-2.03")
     // Control de TV por depuración ADB (Wi-Fi)
     implementation("dev.mobile:dadb:1.2.10")
     // Emparejar con código (Depuración inalámbrica, Android 11+)
@@ -97,10 +103,13 @@ dependencies {
     // Escanear documentos (cámara -> PDF) y códigos QR
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
     implementation("com.google.zxing:core:3.5.3")
+    // Llenar y firmar PDF
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0") { exclude(group = "org.bouncycastle") }
     // Reducir videos (720p)
     implementation("androidx.media3:media3-transformer:1.4.1")
     implementation("androidx.media3:media3-effect:1.4.1")
     implementation("androidx.media3:media3-common:1.4.1")
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
     // Leer el texto de fotos y PDF para la IA (letras normales y chino, sin internet)
     implementation("com.google.android.gms:play-services-mlkit-text-recognition-chinese:16.0.1")
     implementation("com.google.android.gms:play-services-mlkit-image-labeling:16.0.8")
