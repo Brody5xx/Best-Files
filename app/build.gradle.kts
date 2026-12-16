@@ -103,6 +103,8 @@ dependencies {
     // Escanear documentos (cámara -> PDF) y códigos QR
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
     implementation("com.google.zxing:core:3.5.3")
+    // ZIP con contraseña (AES-256)
+    implementation("net.lingala.zip4j:zip4j:2.11.5")
     // Llenar y firmar PDF
     implementation("com.tom-roush:pdfbox-android:2.0.27.0") { exclude(group = "org.bouncycastle") }
     // Reducir videos (720p)

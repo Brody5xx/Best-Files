@@ -24,3 +24,5 @@
 -keep class com.tom_roush.** { *; }
 -dontwarn com.tom_roush.**
 -dontwarn com.gemalto.jp2.**
+-keep class net.lingala.zip4j.** { *; }
+-dontwarn net.lingala.zip4j.**

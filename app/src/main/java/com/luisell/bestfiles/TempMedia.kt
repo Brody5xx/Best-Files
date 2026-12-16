@@ -160,7 +160,7 @@ class TempReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         Prefs.init(c.applicationContext); L.update(); History.init(c.applicationContext)
         when (i.action) {
-            "storage" -> { val p = goAsync(); Thread { try { StorageAlert.check(c) } finally { p.finish() } }.start() }
+            "storage" -> { val p = goAsync(); Thread { try { Prefs.init(c.applicationContext); StorageAlert.check(c); Trash.remind(c); Trash.purgeOld() } finally { p.finish() } }.start() }
             "expire" -> { val p = goAsync(); Thread { try { TempMedia.expire(c) } finally { p.finish() } }.start() }
             Intent.ACTION_BOOT_COMPLETED, "android.intent.action.MY_PACKAGE_REPLACED" -> { TempMedia.schedule(c); TempMedia.start(c); StorageAlert.schedule(c) }
             "keep" -> { TempMedia.keepFor(c, i.getStringExtra("path") ?: return, i.getIntExtra("min", 0), TempMedia.Type.values().firstOrNull { it.key == i.getStringExtra("type") } ?: TempMedia.Type.SHOT)

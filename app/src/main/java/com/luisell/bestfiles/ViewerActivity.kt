@@ -509,6 +509,7 @@ class ViewerActivity : Activity() {
     }
 
     private fun info() {
+        if (kindOf(fname, false) == Kind.IMAGE && !file.absolutePath.startsWith(cacheDir.absolutePath)) { PhotoDetails.show(this, file); return }
         val col = vbox()
         fun row(k: String, v: String) {
             col.addView(label(k, 12.5f, Pal.sub), lp(MATCH, WRAP).m(t = 10.dp))

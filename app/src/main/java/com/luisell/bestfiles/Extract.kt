@@ -104,9 +104,9 @@ object Extract {
             // ¿tiene contraseña? (se mira solo el índice del ZIP, es rápido)
             val locked = try { org.apache.commons.compress.archivers.zip.ZipFile(arc).use { z -> z.entries.asSequence().any { it.generalPurposeBit.usesEncryption() } } } catch (_: Exception) { false }
             if (!locked && passwords[arc.absolutePath] == null) return Ops.unzip(arc, parent, job)
-            if (!native()) throw IOException(L.t("Este ZIP tiene contraseña y tu teléfono no puede abrirlo", "This ZIP has a password and your phone can't open it"))
             val out = Ops.unique(parent, arc.name.substringBeforeLast('.')); out.mkdirs()
-            try { with7z(arc, out, job) } catch (e: Throwable) { out.deleteRecursively(); throw e }
+            // con el motor de 7-Zip, o si no carga, con zip4j
+            try { if (native()) with7z(arc, out, job) else SecureZip.extract(arc, out, passwords[arc.absolutePath], job) } catch (e: Throwable) { out.deleteRecursively(); throw e }
             return out
         }
         val single = (n.endsWith(".gz") && !n.endsWith(".tar.gz")) || (n.endsWith(".bz2") && !n.endsWith(".tar.bz2")) || (n.endsWith(".xz") && !n.endsWith(".tar.xz"))

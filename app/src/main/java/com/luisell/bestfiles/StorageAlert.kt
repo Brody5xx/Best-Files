@@ -25,7 +25,7 @@ object StorageAlert {
     fun schedule(c: Context) {
         val am = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pi = PendingIntent.getBroadcast(c, 7820, Intent(c, TempReceiver::class.java).setAction("storage"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        if (!on) { am.cancel(pi); return }
+        if (!on && Trash.DAYS == 0) { am.cancel(pi); return }
         try { am.setInexactRepeating(AlarmManager.RTC, System.currentTimeMillis() + AlarmManager.INTERVAL_HOUR, AlarmManager.INTERVAL_HALF_DAY, pi) } catch (_: Exception) {}
     }
 

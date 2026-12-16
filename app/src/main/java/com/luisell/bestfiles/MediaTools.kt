@@ -169,35 +169,65 @@ object MediaTools {
         val repl = a.inputField("", L.t("Cambiar por", "Replace with"))
         val pre = a.inputField("", L.t("Agregar al inicio", "Add at start"))
         val suf = a.inputField("", L.t("Agregar al final", "Add at end"))
+        val label = a.inputField("", L.t("Texto (opcional), por ejemplo: Playa", "Text (optional), e.g. Beach"))
+        val withTime = a.checkRow(L.t("Agregar también la hora", "Also add the time"), false)
+        // fecha en que se tomó cada foto o video (no la de cuando se copió)
+        val taken = HashMap<String, Long>()
+        fun takenOf(f: File) = taken.getOrPut(f.absolutePath) { PhotoDate.taken(f) }
+        val byDate = HashMap<String, Int>()
         val preview = a.label("", 13f, Pal.sub).apply { setLineSpacing(0f, 1.25f); setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom + 4.dp) }
         val digits = sorted.size.toString().length.coerceAtLeast(2)
+        val dayFmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        val timeFmt = java.text.SimpleDateFormat("HH.mm.ss", java.util.Locale.US)
+        /** Por fecha: los del mismo día se numeran en el orden en que se tomaron */
+        fun dateNames(): Map<String, String> {
+            val list = sorted.sortedBy { takenOf(it) }
+            val count = list.groupingBy { dayFmt.format(java.util.Date(takenOf(it))) }.eachCount()
+            val seen = HashMap<String, Int>()
+            return list.associate { f ->
+                val ext = if (f.isDirectory || !f.name.contains('.')) "" else "." + f.name.substringAfterLast('.').lowercase()
+                val t = takenOf(f); val day = dayFmt.format(java.util.Date(t))
+                val n = (seen[day] ?: 0) + 1; seen[day] = n
+                val txt = label.text.toString().trim()
+                val parts = listOfNotNull(day, if (withTime.isChecked) timeFmt.format(java.util.Date(t)) else null, txt.ifEmpty { null },
+                    if (withTime.isChecked && (count[day] ?: 1) == 1) null else n.toString().padStart(2, '0'))
+                f.absolutePath to (parts.joinToString(" ") + ext)
+            }
+        }
+        var dateCache: Map<String, String>? = null
         fun newName(i: Int, f: File): String {
             val ext = if (f.isDirectory || !f.name.contains('.')) "" else "." + f.name.substringAfterLast('.')
             val stem = if (f.isDirectory) f.name else f.name.substringBeforeLast('.')
+            if (mode == 3) return (dateCache ?: dateNames().also { dateCache = it })[f.absolutePath] ?: f.name
             return when (mode) {
                 0 -> base.text.toString().trim() + " " + (i + 1).toString().padStart(digits, '0') + ext
                 1 -> (if (find.text.isEmpty()) stem else stem.replace(find.text.toString(), repl.text.toString(), ignoreCase = true)) + ext
                 else -> pre.text.toString() + stem + suf.text.toString() + ext
             }
         }
-        val fields = listOf(listOf<View>(base), listOf<View>(find, repl), listOf<View>(pre, suf))
+        val fields = listOf(listOf<View>(base), listOf<View>(find, repl), listOf<View>(pre, suf), listOf<View>(label, withTime))
         fun paint() {
+            dateCache = null
             for (i in 0 until chips.childCount) (chips.getChildAt(i) as TextView).apply { setTextColor(if (i == mode) Color.WHITE else Pal.text); background = ripple(if (i == mode) round(Pal.accent, 12f) else null, 12f) }
             fields.forEachIndexed { i, l -> l.forEach { it.visibility = if (i == mode) View.VISIBLE else View.GONE } }
-            preview.text = L.t("Así quedarán:\n", "They'll look like:\n") + sorted.take(4).mapIndexed { i, f -> "${f.name}  →  ${newName(i, f)}" }.joinToString("\n") + if (sorted.size > 4) "\n..." else ""
+            val show = if (mode == 3) sorted.sortedBy { takenOf(it) } else sorted
+            preview.text = L.t("Así quedarán:\n", "They'll look like:\n") + show.take(4).mapIndexed { i, f -> "${f.name}  →  ${newName(i, f)}" }.joinToString("\n") + if (sorted.size > 4) "\n..." else ""
         }
-        listOf(L.t("Numerar", "Number"), L.t("Reemplazar", "Replace"), L.t("Agregar", "Add")).forEachIndexed { i, t ->
-            chips.addView(a.label(t, 13.5f, Pal.text, true).apply { gravity = android.view.Gravity.CENTER; setPadding(4.dp, 10.dp, 4.dp, 10.dp); setOnClickListener { mode = i; paint() } }, lp(0, WRAP, 1f))
+        listOf(L.t("Numerar", "Number"), L.t("Reemplazar", "Replace"), L.t("Agregar", "Add"), L.t("Por fecha", "By date")).forEachIndexed { i, t ->
+            chips.addView(FitTitle(a, t, 13.5f).apply { typeface = android.graphics.Typeface.DEFAULT_BOLD; gravity = android.view.Gravity.CENTER; setPadding(2.dp, 10.dp, 2.dp, 10.dp); setOnClickListener { mode = i; paint() } }, lp(0, MATCH, 1f))
         }
         val tw = object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
             override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { paint() }
             override fun afterTextChanged(s: android.text.Editable?) {}
         }
-        listOf(base, find, repl, pre, suf).forEach { it.addTextChangedListener(tw) }
+        listOf(base, find, repl, pre, suf, label).forEach { it.addTextChangedListener(tw) }
+        withTime.setOnCheckedChangeListener { _, _ -> paint() }
         val form = a.vbox()
         form.addView(chips, lp(MATCH, WRAP))
-        listOf(base, find, repl, pre, suf).forEach { form.addView(it, lp(MATCH, WRAP).m(t = 10.dp)) }
+        listOf<View>(base, find, repl, pre, suf, label, withTime).forEach { form.addView(it, lp(MATCH, WRAP).m(t = 10.dp)) }
+        // si todo son fotos o videos, empieza en "Por fecha"
+        if (sorted.all { kindOf(it.name, false) == Kind.IMAGE || kindOf(it.name, false) == Kind.VIDEO }) mode = 3
         form.addView(preview, lp(MATCH, WRAP).m(t = 12.dp))
         paint()
         Dlg(a).title(L.t("Renombrar ${sorted.size}", "Rename ${sorted.size}")).scrollable(form)

@@ -140,7 +140,7 @@ class MainActivity : Activity() {
         setContentView(host)
         if (hasAccess()) start() else showWelcome()
         // abierto desde un acceso directo de la pantalla de inicio
-        if (hasAccess() && (intent?.getStringExtra("openPath") != null || intent?.getStringExtra("openDir") != null || intent?.getBooleanExtra("cleaner", false) == true || intent?.getBooleanExtra("analyzer", false) == true || intent?.getBooleanExtra("findremote", false) == true || intent?.getBooleanExtra("tvremote", false) == true)) host.post { onNewIntent(intent) }
+        if (hasAccess() && (intent?.getStringExtra("openPath") != null || intent?.getStringExtra("openDir") != null || intent?.getBooleanExtra("cleaner", false) == true || intent?.getBooleanExtra("trash", false) == true || intent?.getBooleanExtra("analyzer", false) == true || intent?.getBooleanExtra("findremote", false) == true || intent?.getBooleanExtra("tvremote", false) == true)) host.post { onNewIntent(intent) }
         // la bóveda se cierra sola al apagar la pantalla
         registerReceiver(screenOff, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
@@ -163,6 +163,7 @@ class MainActivity : Activity() {
             // se conecta a la caja si hace falta y hace sonar el control
             Ops.io.execute { Scenes.ensureAdb(this, 2); Ops.main.post { (stack.lastOrNull()?.view as? android.view.ViewGroup)?.let { FindRemote.start(this, it) } } }
         }
+        if (intent?.getBooleanExtra("trash", false) == true && hasAccess()) { intent.removeExtra("trash"); push(FilesScreen(this, Mode.TrashBin)) }
         if (intent?.getBooleanExtra("cleaner", false) == true && hasAccess()) { intent.removeExtra("cleaner"); if (stack.lastOrNull() !is CleanerScreen) push(CleanerScreen(this)) }
         if (intent?.getBooleanExtra("analyzer", false) == true && hasAccess()) { intent.removeExtra("analyzer"); push(AnalyzerScreen(this, Storage.root)) }
         intent?.getStringExtra("openDir")?.let { p -> intent.removeExtra("openDir"); val f = File(p); if (hasAccess() && f.isDirectory) push(FilesScreen(this, Mode.Folder(f))) }
@@ -381,6 +382,7 @@ class HomeScreen(a: MainActivity) : Screen(a) {
             },
             tile("chart", 0xFF0EA5E9.toInt(), L.t("Espacio", "Space"), a.label(L.t("Qué ocupa más", "What uses most"), 11.5f, Pal.sub, lines = 2)) { a.push(AnalyzerScreen(a, Storage.root)) },
             tile("finger", 0xFF8B5CF6.toInt(), L.t("Bóveda", "Vault"), a.label(L.t("Carpeta secreta", "Secret folder"), 11.5f, Pal.sub, lines = 2)) { Vault.open(a) },
+            tile("chat", 0xFF25D366.toInt(), L.t("Limpiar WhatsApp", "Clean WhatsApp"), a.label(L.t("Fotos, videos y audios viejos", "Old photos, videos and audio"), 11.5f, Pal.sub, lines = 2)) { a.push(WhatsAppScreen(a)) },
             tile("copies", 0xFF0D9488.toInt(), L.t("Comparar carpetas", "Compare folders"), a.label(L.t("Qué le falta a cada una", "What each one is missing"), 11.5f, Pal.sub, lines = 2)) { Compare.start(a) },
             tile("dual", 0xFF14B8A6.toInt(), L.t("Doble panel", "Dual pane"), a.label(L.t("Dos carpetas a la vez", "Two folders at once"), 11.5f, Pal.sub, lines = 2)) { a.push(DualScreen(a, Storage.root, File(Storage.root, "Download").let { if (it.isDirectory) it else Storage.root })) },
         )
@@ -854,8 +856,15 @@ class SettingsScreen(a: MainActivity) : Screen(a) {
             "To switch phones: save a backup, move it to the new phone (e.g. with \"Send to another phone\") and pick it in Restore. Vault files aren't included.")))
 
         col.addView(head("trash", L.t("Papelera", "Trash")))
-        col.addView(info(L.t("Lo que borras va a la papelera y se borra solo después de ${Trash.DAYS} días. Puedes recuperarlo antes.",
-            "Deleted files go to the trash and are removed automatically after ${Trash.DAYS} days. You can restore them before that.")))
+        col.addView(info(L.t("Lo que borras va a la papelera. Se vacía sola después del tiempo que escojas, y un día antes te aviso. Puedes recuperarlo antes.",
+            "Deleted files go to the trash. It empties itself after the time you choose, and I'll warn you a day before. You can restore them before that.")))
+        val tdRow = a.label(L.t("Vaciar sola después de: ", "Empty automatically after: ") + Trash.daysName(Trash.DAYS), 15f, Pal.accent, true).apply { setPadding(16.dp, 14.dp, 16.dp, 14.dp); background = ripple(round(Pal.card, 18f), 18f) }
+        tdRow.setOnClickListener {
+            val d = Dlg(a).title(L.t("Vaciar la papelera sola", "Empty the trash automatically"))
+            for (n in Trash.choices) d.option("clock", Trash.daysName(n), selected = Trash.DAYS == n) { Prefs.sp.edit().putInt("trash_days", n).apply(); StorageAlert.schedule(a); tdRow.text = L.t("Vaciar sola después de: ", "Empty automatically after: ") + Trash.daysName(n) }
+            d.btn(L.t("Cerrar", "Close"), Pal.sub).show()
+        }
+        col.addView(tdRow, lp(MATCH, WRAP).m(t = 6.dp))
 
         col.addView(head("help", L.t("Ayuda", "Help")))
         col.addView(a.hbox().apply {

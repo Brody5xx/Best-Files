@@ -235,7 +235,38 @@ object Ops {
 
 /** Papelera: lo borrado se guarda 30 días y se puede recuperar */
 object Trash {
-    const val DAYS = 30
+    /** Cuántos días se guarda lo borrado (0 = no se vacía sola) */
+    val DAYS: Int get() = Prefs.sp.getInt("trash_days", 30)
+    val choices = listOf(7, 15, 30, 60, 90, 0)
+    fun daysName(d: Int) = if (d == 0) L.t("Nunca (la vacío yo)", "Never (I'll empty it)") else L.t("$d días", "$d days")
+    /** Días que le quedan a algo de la papelera */
+    fun daysLeft(e: Entry) = if (DAYS == 0) -1 else (DAYS - ((System.currentTimeMillis() - e.time) / 86_400_000L).toInt()).coerceAtLeast(0)
+
+    /** Un día antes de borrar cosas para siempre, avisa (sobre todo si es algo grande) */
+    fun remind(c: android.content.Context) {
+        if (DAYS == 0) return
+        try {
+            val soon = System.currentTimeMillis() - (DAYS - 1) * 86_400_000L
+            val warned = (Prefs.sp.getStringSet("trash_warned", emptySet()) ?: emptySet())
+            val all = load()
+            val due = all.filter { it.time < soon && it.id !in warned }
+            // se limpian los avisos de cosas que ya no están
+            val keep = warned.filter { w -> all.any { it.id == w } }.toMutableSet()
+            if (due.isEmpty()) { if (keep.size != warned.size) Prefs.sp.edit().putStringSet("trash_warned", keep).apply(); return }
+            val size = due.sumOf { it.size }
+            val big = due.maxByOrNull { it.size }!!
+            val nm = c.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            if (android.os.Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(android.app.NotificationChannel("papelera", L.t("Papelera", "Trash"), android.app.NotificationManager.IMPORTANCE_DEFAULT))
+            val pi = android.app.PendingIntent.getActivity(c, 7840, android.content.Intent(c, MainActivity::class.java).putExtra("trash", true).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP), android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+            val title = if (due.size == 1) L.t("Mañana se borra para siempre: ${big.name}", "Deleted forever tomorrow: ${big.name}") else L.t("Mañana se borran ${due.size} cosas de la papelera", "${due.size} things leave the trash tomorrow")
+            val text = fmtSize(size) + (if (due.size > 1 && big.size > 100L * 1024 * 1024) L.t(". La más grande: ${big.name} (${fmtSize(big.size)})", ". Biggest: ${big.name} (${fmtSize(big.size)})") else "") + L.t(". Toca para revisar.", ". Tap to review.")
+            val n = (if (android.os.Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(c, "papelera") else @Suppress("DEPRECATION") android.app.Notification.Builder(c))
+                .setSmallIcon(R.drawable.ic_note).setContentTitle(title).setContentText(text).setStyle(android.app.Notification.BigTextStyle().bigText(text))
+                .setContentIntent(pi).setAutoCancel(true).build()
+            nm.notify(7840, n)
+            Prefs.sp.edit().putStringSet("trash_warned", keep + due.map { it.id }).apply()
+        } catch (_: Exception) {}
+    }
     val dir: File get() = File(Storage.root, ".BestFilesTrash").apply {
         if (!exists()) { mkdirs(); File(this, ".nomedia").createNewFile() }
     }
@@ -308,6 +339,7 @@ object Trash {
     }
 
     fun purgeOld() {
+        if (DAYS == 0) return
         try {
             val limit = System.currentTimeMillis() - DAYS * 24L * 3600 * 1000
             val all = load()

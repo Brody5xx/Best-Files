@@ -211,6 +211,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             is Mode.TrashBin -> bar.addView(ctx.iconBtn("more") { v ->
                 PopMenu.show(v, listOf(
                     PopMenu.Item("selall", L.t("Seleccionar todo", "Select all")) { selectAll() },
+                    PopMenu.Item("clock", L.t("Vaciar sola después de...", "Empty automatically after...")) { trashDays() },
                     PopMenu.Item("trash", L.t("Vaciar papelera", "Empty trash"), Pal.danger) { emptyTrash() },
                 ))
             })
@@ -224,7 +225,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             is Mode.Items -> mode.title
             else -> ""
         }
-        if (isTrash) sub.text = L.t("Lo borrado se queda aquí ${Trash.DAYS} días", "Deleted items stay here for ${Trash.DAYS} days")
+        if (isTrash) sub.text = if (Trash.DAYS == 0) L.t("No se vacía sola", "Never empties itself") else L.t("Lo borrado se queda aquí ${Trash.DAYS} días", "Deleted items stay here for ${Trash.DAYS} days")
 
         selBarTop.addView(ctx.iconBtn("close") { exitSelection() })
         selBarTop.addView(selCount, lp(0, WRAP, 1f).m(l = 6.dp))
@@ -829,6 +830,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         // Información
         val info = ArrayList<ActionSheet.Act>()
         info += A("info", L.t("Propiedades", "Properties"), Pal.text) { details(sel) }
+        if (one && f1.kind == Kind.IMAGE) info += A("pin", L.t("Datos de la foto", "Photo info"), Pal.text) { PhotoDetails.show(a, f1.file) { refresh() } }
         if (one) info += A("globe", L.t("Búsqueda web", "Web search"), Pal.text) { Open.webSearch(a, f1.name) }
         if (one && !f1.isDir && TextOut.canRead(f1.file)) info += A("spark", L.t("Preguntar a la IA", "Ask the AI"), Pal.text, done { a.push(AiScreen(a, f1.file)) })
 
@@ -936,9 +938,19 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         val f = files()
         if (f.isEmpty()) return
         val forever = ctx.checkRow(L.t("Borrar para siempre (no se puede recuperar)", "Delete forever (can't be undone)"), false)
+        // aviso si es algo grande y se va a borrar para siempre
+        val bigWarn = ctx.label("", 13.5f, Pal.danger, true).apply { visibility = View.GONE; setPadding(12.dp, 10.dp, 12.dp, 10.dp); background = round(Pal.danger and 0x00FFFFFF or 0x1A000000, 12f) }
+        var total = -1L
+        Ops.io.execute { val t = try { f.sumOf { Ops.sizeOf(it, Job()) } } catch (_: Exception) { 0L }; Ops.main.post { total = t; if (forever.isChecked) forever.jumpDrawablesToCurrentState() } }
+        forever.setOnCheckedChangeListener { _, c ->
+            val big = total >= 100L * 1024 * 1024
+            bigWarn.text = L.t("Ojo: esto ocupa ${fmtSize(total)} y no se podrá recuperar.", "Heads up: this is ${fmtSize(total)} and can't be recovered.")
+            bigWarn.visibility = if (c && big) View.VISIBLE else View.GONE
+        }
         Dlg(ctx).title(L.t("¿Borrar ${fmtItems(f.size).lowercase()}?", "Delete ${fmtItems(f.size)}?"))
-            .message(L.t("Se moverá a la papelera. Puedes recuperarlo durante ${Trash.DAYS} días.", "It will go to the trash. You can restore it for ${Trash.DAYS} days."))
+            .message(if (Trash.DAYS == 0) L.t("Se moverá a la papelera. Puedes recuperarlo cuando quieras.", "It will go to the trash. You can restore it anytime.") else L.t("Se moverá a la papelera. Puedes recuperarlo durante ${Trash.DAYS} días.", "It will go to the trash. You can restore it for ${Trash.DAYS} days."))
             .add(forever, lp(MATCH, WRAP).m(t = 6.dp))
+            .add(bigWarn, lp(MATCH, WRAP).m(t = 6.dp))
             .btn(L.t("Cancelar", "Cancel"), Pal.sub)
             .btn(L.t("Borrar", "Delete"), Pal.danger) { doDelete(f, forever.isChecked) }
             .show()
@@ -973,18 +985,35 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         val sel = adapter.selectedItems()
         if (sel.isEmpty()) return
         val start = (if (sel.size == 1) sel[0].name.substringBeforeLast('.').ifEmpty { sel[0].name } else L.t("Archivo", "Archive")) + ".zip"
-        a.askName(L.t("Comprimir en ZIP", "Compress to ZIP"), start, L.t("Comprimir", "Compress")) { n0 ->
+        val name = ctx.inputField(start, L.t("Nombre", "Name"))
+        val lock = ctx.checkRow(L.t("Ponerle contraseña", "Add a password"), false)
+        val pw1 = pwField(L.t("Contraseña", "Password")).apply { visibility = View.GONE }
+        val pw2 = pwField(L.t("Repite la contraseña", "Repeat the password")).apply { visibility = View.GONE }
+        val note = ctx.label(L.t("Se cifra con AES-256. Se abre en cualquier computadora (7-Zip, WinRAR, la Mac) con la contraseña. Si la olvidas, no hay forma de abrirlo.", "Encrypted with AES-256. Opens on any computer (7-Zip, WinRAR, Mac) with the password. If you forget it, there's no way to open it."), 12.5f, Pal.sub).apply { visibility = View.GONE }
+        lock.setOnCheckedChangeListener { _, c -> listOf<View>(pw1, pw2, note).forEach { it.visibility = if (c) View.VISIBLE else View.GONE }; if (c) pw1.requestFocus() }
+        val d = Dlg(ctx).title(L.t("Comprimir en ZIP", "Compress to ZIP")).add(name).add(lock, lp(MATCH, WRAP).m(t = 8.dp))
+            .add(pw1, lp(MATCH, WRAP).m(t = 6.dp)).add(pw2, lp(MATCH, WRAP).m(t = 8.dp)).add(note, lp(MATCH, WRAP).m(t = 8.dp))
+        d.btn(L.t("Cancelar", "Cancel"), Pal.sub)
+        d.btn(L.t("Comprimir", "Compress"), close = false) {
+            val n0 = name.text.toString().trim().ifEmpty { start }
+            val pw = if (lock.isChecked) pw1.text.toString() else ""
+            if (lock.isChecked && pw.length < 4) { pw1.error = L.t("Mínimo 4 letras o números", "At least 4 characters"); return@btn }
+            if (lock.isChecked && pw != pw2.text.toString()) { pw2.error = L.t("No es igual a la primera", "Doesn't match"); return@btn }
+            d.dismiss()
             val n = if (n0.lowercase().endsWith(".zip")) n0 else "$n0.zip"
-            val parent = (if (isFolder) dir else sel[0].file.parentFile) ?: return@askName
+            val parent = (if (isFolder) dir else sel[0].file.parentFile) ?: return@btn
             val dest = Ops.unique(parent, n)
             val src = sel.map { it.file }
             exitSelection()
-            Ops.run(a, L.t("Comprimiendo", "Compressing"), { job -> Ops.zip(src, dest, job) }) { err ->
+            Ops.run(a, if (pw.isEmpty()) L.t("Comprimiendo", "Compressing") else L.t("Comprimiendo con contraseña", "Compressing with password"), { job -> if (pw.isEmpty()) Ops.zip(src, dest, job) else SecureZip.create(src, dest, pw.toCharArray(), job) }) { err ->
+                if (err != null) dest.delete()
                 Ops.scan(ctx, listOf(dest)); refresh()
-                if (err == null) Snack.show(view, L.t("Creado: ", "Created: ") + dest.name)
+                if (err == null) Snack.show(view, (if (pw.isEmpty()) L.t("Creado: ", "Created: ") else L.t("Creado con contraseña: ", "Created with password: ")) + dest.name)
                 else if (err !is Cancelled) Snack.show(view, L.t("Error: ", "Error: ") + (err.message ?: ""))
             }
         }
+        d.show()
+        name.requestFocus(); name.setSelection(0, start.length - 4)
     }
 
     /** Extraer uno o varios archivos (cada uno en su carpeta) */
@@ -1141,8 +1170,8 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
     // ---------- Papelera ----------
     private fun trashSub(it: FItem): String {
         val e = it.extra as? Trash.Entry ?: return ""
-        val left = Trash.DAYS - ((System.currentTimeMillis() - e.time) / 86_400_000L).toInt()
-        return (if (it.isDir) "" else fmtSize(it.size) + "  ·  ") + L.t("se borra en $left días", "deleted in $left days")
+        val left = Trash.daysLeft(e)
+        return (if (it.isDir) "" else fmtSize(it.size) + "  ·  ") + when (left) { -1 -> L.t("se queda hasta que la vacíes", "stays until you empty it"); 0, 1 -> L.t("se borra mañana", "deleted tomorrow"); else -> L.t("se borra en $left días", "deleted in $left days") }
     }
 
     private fun norm(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
@@ -1166,13 +1195,13 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             box.addView(fr, lp(MATCH, 260.dp))
             fr.alpha = 0f; fr.scaleX = 0.92f; fr.scaleY = 0.92f; fr.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(260).start()
         } else box.addView(ImageView(a).apply { setImageDrawable(Ic(kind.icon, kind.color, 1.6f)) }, lp(72.dp, 72.dp).apply { gravity = Gravity.CENTER_HORIZONTAL })
-        val left = Trash.DAYS - ((System.currentTimeMillis() - e.time) / 86_400_000L).toInt()
+        val left = Trash.daysLeft(e)
         fun info(k: String, v: String) { val r = a.hbox(); r.addView(a.label(k, 13f, Pal.sub), lp(96.dp, WRAP)); r.addView(a.label(v, 13f, Pal.text, lines = 3), lp(0, WRAP, 1f)); box.addView(r, lp(MATCH, WRAP).m(t = 8.dp)) }
         box.getChildAt(0).let { (it.layoutParams as? android.widget.LinearLayout.LayoutParams)?.bottomMargin = 6.dp }
         info(L.t("Tamaño", "Size"), fmtSize(e.size))
         info(L.t("Estaba en", "Was in"), (File(e.orig).parent ?: "").removePrefix(Storage.root.absolutePath).ifEmpty { "/" })
         info(L.t("Borrado", "Deleted"), fmtDate(e.time))
-        info(L.t("Se borra en", "Gone in"), L.t("$left días", "$left days"))
+        info(L.t("Se borra en", "Gone in"), if (left < 0) L.t("Nunca (hasta que la vacíes)", "Never (until you empty it)") else L.t("$left días", "$left days"))
         val d = Dlg(a).title(e.name)
         d.add(box)
         d.btn(L.t("Borrar ya", "Delete now"), Pal.danger) {
@@ -1202,11 +1231,21 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         val e = trashEntries()
         if (e.isEmpty()) return
         Dlg(ctx).title(L.t("¿Borrar para siempre?", "Delete forever?"))
-            .message(L.t("${fmtItems(e.size)} se borrarán y no se podrán recuperar.", "${fmtItems(e.size)} will be deleted and can't be recovered."))
+            .message(L.t("${fmtItems(e.size)} se borrarán y no se podrán recuperar.", "${fmtItems(e.size)} will be deleted and can't be recovered.") + e.sumOf { it.size }.let { t -> if (t >= 100L * 1024 * 1024) L.t("\n\nOjo: es algo grande, ${fmtSize(t)}.", "\n\nHeads up: it's big, ${fmtSize(t)}.") + (e.maxByOrNull { it.size }?.let { b -> L.t(" Lo más grande: ${b.name} (${fmtSize(b.size)}).", " Biggest: ${b.name} (${fmtSize(b.size)}).") } ?: "") else "" })
             .btn(L.t("Cancelar", "Cancel"), Pal.sub)
             .btn(L.t("Borrar", "Delete"), Pal.danger) {
                 Ops.run(a, L.t("Borrando", "Deleting"), { job -> Trash.remove(e, job) }) { exitSelection(); refresh() }
             }.show()
+    }
+
+    private fun trashDays() {
+        val d = Dlg(ctx).title(L.t("Vaciar la papelera sola", "Empty the trash automatically"))
+            .message(L.t("Lo que lleve más tiempo que esto en la papelera se borra para siempre. Un día antes te aviso.", "Anything older than this in the trash is deleted forever. I'll warn you a day before."))
+        for (n in Trash.choices) d.option("clock", Trash.daysName(n), selected = Trash.DAYS == n) {
+            Prefs.sp.edit().putInt("trash_days", n).apply(); StorageAlert.schedule(ctx); refresh()
+            sub.text = if (n == 0) L.t("No se vacía sola", "Never empties itself") else L.t("Lo borrado se queda aquí $n días", "Deleted items stay here for $n days")
+        }
+        d.btn(L.t("Cerrar", "Close"), Pal.sub).show()
     }
 
     private fun emptyTrash() {
