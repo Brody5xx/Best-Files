@@ -37,6 +37,18 @@ class AppsScreen(a: MainActivity) : Screen(a) {
     private val rv = RecyclerView(a)
     private val loading = ProgressBar(a).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Pal.accent) }
     private var filter = ""
+    // selección de varias apps
+    private val picked = LinkedHashSet<String>()
+    private var selecting = false
+    private val selTitle = a.label("", 20f, Pal.text, true, 1)
+    private val selTop = a.hbox().apply { setPadding(6.dp, 6.dp, 6.dp, 6.dp); minimumHeight = 60.dp; visibility = View.GONE }
+    private val selBar = a.hbox().apply { background = round(Pal.card, 26f); elevation = 12f.dp; setPadding(6.dp, 4.dp, 6.dp, 4.dp); visibility = View.GONE }
+    private lateinit var normalTop: View
+    private val drag by lazy {
+        DragSelect(rv, { selecting }, { i -> shown.getOrNull(i)?.info?.packageName in picked },
+            { i, on -> shown.getOrNull(i)?.let { if (on) picked.add(it.info.packageName) else picked.remove(it.info.packageName) } },
+            { if (picked.isEmpty()) endSel() else paintSel() }, { true })
+    }
 
     private val adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         override fun getItemCount() = shown.size
@@ -47,7 +59,7 @@ class AppsScreen(a: MainActivity) : Screen(a) {
             col.addView(a.label("", 15.5f, Pal.text, lines = 1), lp(MATCH, WRAP))
             col.addView(a.label("", 12.5f, Pal.sub, lines = 1), lp(MATCH, WRAP).m(t = 4.dp))
             r.addView(col, lp(0, WRAP, 1f))
-            r.addView(ImageView(a).apply { setImageDrawable(Ic("more", Pal.sub)) }, lp(20.dp, 20.dp))
+            r.addView(ImageView(a).apply { setImageDrawable(Ic("more", Pal.sub)) }, lp(26.dp, 26.dp))
             r.layoutParams = RecyclerView.LayoutParams(MATCH, WRAP)
             return object : RecyclerView.ViewHolder(r) {}
         }
@@ -67,7 +79,85 @@ class AppsScreen(a: MainActivity) : Screen(a) {
                     iv.post { if (iv.tag == app.info.packageName && d != null) { iv.setImageDrawable(d); iv.alpha = 0f; iv.animate().alpha(1f).setDuration(180).start() } }
                 }
             }
-            r.setOnClickListener { menu(app) }
+            val mark = r.getChildAt(2) as ImageView
+            val on = app.info.packageName in picked
+            if (selecting) mark.setImageDrawable(if (on) android.graphics.drawable.LayerDrawable(arrayOf(android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(Pal.accent) }, Ic("check", android.graphics.Color.WHITE, 2.4f))).apply { setLayerInset(1, 10, 10, 10, 10) }
+                else android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setStroke(2.dp, Pal.sub) })
+            else mark.setImageDrawable(Ic("more", Pal.sub))
+            r.background = ripple(if (selecting && on) round(Pal.accentSoft, 16f) else null, 16f)
+            r.setOnClickListener { if (selecting) toggle(app, h.bindingAdapterPosition) else menu(app) }
+            r.setOnLongClickListener {
+                r.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                val was = selecting
+                if (!selecting) startSel()
+                toggle(app, h.bindingAdapterPosition)
+                if (!was) drag.armFrom(h.bindingAdapterPosition)
+                true
+            }
+        }
+    }
+
+    private fun toggle(app: App, p: Int) {
+        if (!picked.remove(app.info.packageName)) picked.add(app.info.packageName)
+        adapter.notifyItemChanged(p)
+        if (picked.isEmpty()) endSel() else paintSel()
+    }
+
+    private fun startSel() {
+        selecting = true; normalTop.visibility = View.GONE; selTop.visibility = View.VISIBLE
+        selBar.visibility = View.VISIBLE; selBar.translationY = 120f.dp; selBar.animate().translationY(0f).setDuration(300).setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).start()
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun endSel() {
+        selecting = false; picked.clear(); selTop.visibility = View.GONE; normalTop.visibility = View.VISIBLE
+        selBar.animate().translationY(140f.dp).setDuration(220).withEndAction { selBar.visibility = View.GONE }.start()
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun paintSel() {
+        val n = picked.size
+        selTitle.text = if (L.es) "$n " + (if (n == 1) "seleccionada" else "seleccionadas") else "$n selected"
+    }
+
+    private fun pickedApps() = all.filter { it.info.packageName in picked }
+
+    private fun selAction(icon: String, text: String, color: Int = Pal.text, go: () -> Unit) {
+        val v = a.vbox().apply { gravity = Gravity.CENTER; setPadding(2.dp, 8.dp, 2.dp, 8.dp); background = ripple(null, 18f); setOnClickListener { go() } }
+        v.addView(ImageView(a).apply { setImageDrawable(Ic(icon, color)) }, lp(22.dp, 22.dp))
+        v.addView(a.label(text, 11.5f, color, lines = 1).apply { gravity = Gravity.CENTER; if (android.os.Build.VERSION.SDK_INT >= 26) setAutoSizeTextTypeUniformWithConfiguration(8, 12, 1, android.util.TypedValue.COMPLEX_UNIT_SP) }, lp(MATCH, 16.dp).m(t = 5.dp))
+        v.press(0.9f)
+        selBar.addView(v, lp(0, WRAP, 1f))
+    }
+
+    /** Compartir, guardar o desinstalar varias apps a la vez */
+    private fun buildSelBar() {
+        selAction("share", L.t("Compartir", "Share")) {
+            val apps = pickedApps(); val dir = File(a.cacheDir, "apks").apply { deleteRecursively(); mkdirs() }; val outs = ArrayList<File>()
+            Ops.run(a, L.t("Preparando las apps", "Preparing the apps"), { job -> for (app in apps) outs.add(pack(app, dir, job, true)) }) { err -> if (err == null) { endSel(); Open.share(a, outs) } }
+        }
+        selAction("download", L.t("Guardar APK", "Save APK")) {
+            val apps = pickedApps(); val dir = backupDir().apply { mkdirs() }; val outs = ArrayList<File>()
+            Ops.run(a, L.t("Guardando las apps", "Saving the apps"), { job -> for (app in apps) outs.add(pack(app, dir, job, true)) }) { err ->
+                Ops.scan(a, outs); endSel()
+                if (err == null) Snack.show(view, L.t("${outs.size} guardadas en Best Files/Apps", "${outs.size} saved to Best Files/Apps"), L.t("Ver", "View")) { a.push(FilesScreen(a, Mode.Folder(dir))) }
+            }
+        }
+        selAction("tv", L.t("A la TV", "To TV")) {
+            if (!Adb.connected) { a.toast(L.t("Primero conecta tu TV", "Connect your TV first")); a.push(TvScreen(a)); return@selAction }
+            val apps = pickedApps(); val dir = File(a.cacheDir, "apks").apply { deleteRecursively(); mkdirs() }
+            var errors: List<String> = emptyList()
+            Ops.run(a, L.t("Instalando en la TV", "Installing on TV"), { job -> val fs = apps.map { pack(it, dir, job, true) }; job.total = fs.size.toLong(); job.done = 0; errors = Adb.install(a, fs, job) }) { err -> endSel(); TvScreen.installResult(a, view, err, errors, apps.size) }
+        }
+        selAction("trash", L.t("Desinstalar", "Uninstall"), Pal.danger) {
+            val apps = pickedApps().filter { !it.system }
+            if (apps.isEmpty()) { a.toast(L.t("Las apps del sistema no se pueden desinstalar", "System apps can't be uninstalled")); return@selAction }
+            Dlg(a).title(L.t("¿Desinstalar ${apps.size} apps?", "Uninstall ${apps.size} apps?")).message(apps.joinToString("\n") { "• " + it.name } + "\n\n" + L.t("Android te va a preguntar por cada una.", "Android will ask you for each one."))
+                .btn(L.t("Cancelar", "Cancel"), Pal.sub)
+                .btn(L.t("Desinstalar", "Uninstall"), Pal.danger) {
+                    endSel()
+                    for (app in apps) try { a.startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:" + app.info.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)) } catch (_: Exception) {}
+                }.show()
         }
     }
 
@@ -75,6 +165,11 @@ class AppsScreen(a: MainActivity) : Screen(a) {
         view.setBackgroundColor(Pal.bg)
         val outer = a.vbox()
         val bar = a.hbox().apply { setPadding(6.dp, 6.dp, 6.dp, 6.dp); minimumHeight = 60.dp }
+        normalTop = bar
+        selTop.addView(a.iconBtn("close") { endSel() })
+        selTop.addView(selTitle, lp(0, WRAP, 1f).m(l = 8.dp))
+        selTop.addView(a.iconBtn("selall") { shown.forEach { picked.add(it.info.packageName) }; adapter.notifyDataSetChanged(); paintSel() })
+        outer.addView(selTop, lp(MATCH, WRAP))
         bar.addView(a.iconBtn("back") { a.onBackPressed() })
         val tc = a.vbox()
         tc.addView(a.label(L.t("Apps instaladas", "Installed apps"), 20f, Pal.text, true), lp(MATCH, WRAP))
@@ -108,6 +203,10 @@ class AppsScreen(a: MainActivity) : Screen(a) {
         rv.clipToPadding = false; rv.setPadding(8.dp, 0, 8.dp, 30.dp)
         val set = AnimationSet(true).apply { addAnimation(AlphaAnimation(0f, 1f)); addAnimation(TranslateAnimation(0f, 0f, 18f.dp, 0f)); duration = 300; interpolator = DecelerateInterpolator(2f) }
         rv.layoutAnimation = LayoutAnimationController(set, 0.05f)
+        rv.post { rv.addOnItemTouchListener(drag) }
+        rv.setPadding(8.dp, 0, 8.dp, 110.dp)
+        buildSelBar()
+        view.addView(selBar, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply { setMargins(12.dp, 0, 12.dp, 14.dp) })
         load()
     }
 
@@ -205,6 +304,7 @@ class AppsScreen(a: MainActivity) : Screen(a) {
     }
 
     override fun resume() { load() }
+    override fun back(): Boolean { if (selecting) { endSel(); return true }; return false }
 }
 
 @Suppress("unused")

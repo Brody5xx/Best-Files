@@ -111,6 +111,8 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         rv.setPadding(8.dp, 0, 8.dp, 110.dp)
         rv.adapter = adapter
         adapter.onThumb = { it, _ -> rv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); peek(it) }
+        // marcar deslizando el dedo
+        rv.post { rv.addOnItemTouchListener(drag) }
         rv.itemAnimator?.changeDuration = 120
         val set = AnimationSet(true).apply {
             addAnimation(AlphaAnimation(0f, 1f)); addAnimation(TranslateAnimation(0f, 0f, 18f.dp, 0f))
@@ -527,12 +529,21 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         }
     }
 
+    private val drag by lazy {
+        DragSelect(rv, { adapter.selecting }, { i -> adapter.items.getOrNull(i)?.path in adapter.selected },
+            { i, on -> adapter.items.getOrNull(i)?.let { f -> if (on) adapter.selected.add(f.path) else adapter.selected.remove(f.path) } },
+            { if (adapter.selected.isEmpty()) exitSelection() else updateSel() }, { !adapter.grid })
+    }
+
     private fun longClick(it: FItem, p: Int) {
         rv.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         // con cosas ya marcadas, mantener presionado abre el archivo para revisarlo (no cambia lo marcado)
         if (adapter.selecting && !it.isDir && peek(it)) return
+        val wasSelecting = adapter.selecting
         if (!adapter.selecting) startSelection()
         toggle(it, p)
+        // si el dedo sigue y se mueve, marca todo por donde pasa
+        if (!wasSelecting && adapter.selecting) drag.armFrom(p)
         if (!Prefs.sp.getBoolean("peekTip", false) && !adapter.grid && !it.isDir) {
             Prefs.sp.edit().putBoolean("peekTip", true).apply()
             Snack.show(view, L.t("Consejo: toca la foto pequeña para verla, o mantén presionado un archivo para abrirlo, sin perder lo marcado.", "Tip: tap the small picture to view it, or long-press a file to open it, without losing your selection."))
