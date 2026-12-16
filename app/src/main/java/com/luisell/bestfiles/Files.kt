@@ -519,6 +519,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
                 .option("extract", L.t("Extraer aquí", "Extract here")) { extract(it.file) }
                 .option("open", L.t("Abrir con otra app", "Open with another app")) { Open.with(a, it.file, true) }
                 .show() else Open.with(a, it.file, true)
+            Kind.APK -> PhoneInstall.install(a, it.file)
             else -> Open.with(a, it.file)
         }
     }
@@ -609,7 +610,11 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             setOnClickListener { act() }
         }
         v.addView(ImageView(ctx).apply { setImageDrawable(Ic(icon, color)) }, lp(22.dp, 22.dp))
-        v.addView(ctx.label(text, 11.5f, color, lines = 1).apply { gravity = Gravity.CENTER }, lp(WRAP, WRAP).m(t = 5.dp))
+        v.addView(ctx.label(text, 11.5f, color, lines = 1).apply {
+            gravity = Gravity.CENTER
+            // si no cabe, la letra se achica un poco en vez de cortar la palabra
+            if (android.os.Build.VERSION.SDK_INT >= 26) setAutoSizeTextTypeUniformWithConfiguration(8, 12, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+        }, lp(MATCH, 16.dp).m(t = 5.dp))
         v.press(0.9f)
         selBar.addView(v, lp(0, WRAP, 1f))
         return v
@@ -621,6 +626,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             selAction("trash", L.t("Borrar para siempre", "Delete forever"), Pal.danger) { deleteForeverSel() }
             return
         }
+        selAction("share", L.t("Compartir", "Share")) { Open.share(a, adapter.selectedItems().map { it.file }) }
         selAction("copy", if (dual) L.t("Copiar allá", "Copy over") else L.t("Copiar", "Copy")) { toClip(false) }
         selAction("move", if (dual) L.t("Mover allá", "Move over") else L.t("Mover", "Move")) { toClip(true) }
         renameBtn = selAction("edit", L.t("Renombrar", "Rename")) { rename() }
@@ -648,7 +654,6 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         if (sel.size > 1 && !isTrash) items.add(PopMenu.Item("edit", L.t("Renombrar varios", "Batch rename")) {
             val fs = sel.map { it.file }; exitSelection(); MediaTools.batchRename(a, fs, view) { refresh() }
         })
-        items.add(PopMenu.Item("share", L.t("Compartir", "Share")) { Open.share(a, sel.map { it.file }) })
         if (sel.size == 1 && sel[0].kind.let { it == Kind.IMAGE || it == Kind.VIDEO || it == Kind.AUDIO })
             items.add(PopMenu.Item("tv", L.t("Ver en la TV", "Show on TV")) { exitSelection(); Cast.show(a, sel[0].file) })
         val isApk = sel.isNotEmpty() && sel.all { extOf(it.name) in setOf("apk", "apks", "xapk") }

@@ -207,8 +207,22 @@ object Open {
     }
 
     fun share(a: Activity, files: List<File>) {
+        val dirs = files.filter { it.isDirectory }
+        // las carpetas se comprimen solas en ZIP y luego se comparten
+        if (dirs.isNotEmpty() && a is MainActivity) {
+            val out = File(a.cacheDir, "compartir").apply { deleteRecursively(); mkdirs() }
+            val zips = ArrayList<File>()
+            Ops.run(a, L.t("Preparando para compartir", "Getting ready to share"), { job ->
+                for (d in dirs) { val z = File(out, d.name + ".zip"); Ops.zip(listOf(d), z, job); zips.add(z) }
+            }) { err -> if (err == null) send(a, files.filter { it.isFile } + zips) }
+            return
+        }
+        send(a, files)
+    }
+
+    private fun send(a: Activity, files: List<File>) {
         val fs = files.filter { it.isFile }
-        if (fs.isEmpty()) { a.toast(L.t("Las carpetas no se pueden compartir. Comprímelas en ZIP primero.", "Folders can't be shared. Zip them first.")); return }
+        if (fs.isEmpty()) { a.toast(L.t("No hay nada para compartir", "Nothing to share")); return }
         val uris = ArrayList(fs.map { uri(a, it) })
         val mimes = fs.map { mimeOf(it.name) }.distinct()
         val mime = if (mimes.size == 1) mimes[0] else mimes.map { it.substringBefore('/') }.distinct().let { if (it.size == 1) "${it[0]}/*" else "*/*" }

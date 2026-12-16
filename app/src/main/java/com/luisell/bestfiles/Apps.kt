@@ -80,6 +80,7 @@ class AppsScreen(a: MainActivity) : Screen(a) {
         tc.addView(a.label(L.t("Apps instaladas", "Installed apps"), 20f, Pal.text, true), lp(MATCH, WRAP))
         tc.addView(sub, lp(MATCH, WRAP).m(t = 3.dp))
         bar.addView(tc, lp(0, WRAP, 1f).m(l = 4.dp))
+        bar.addView(a.iconBtn("share") { shareMany() })
         bar.addView(a.iconBtn("more") { v ->
             PopMenu.show(v, listOf(
                 PopMenu.Item("settings", if (showSystem) L.t("Ocultar apps del sistema", "Hide system apps") else L.t("Mostrar apps del sistema", "Show system apps")) { showSystem = !showSystem; apply() },
@@ -149,13 +150,48 @@ class AppsScreen(a: MainActivity) : Screen(a) {
         d.show()
     }
 
+    /** Copia la app: si viene en varias partes (como muchas de Google Play) las junta en un .apks que se puede instalar */
+    private fun pack(app: App, dir: File, job: Job, unique: Boolean): File {
+        val splits = app.info.splitSourceDirs?.filter { File(it).exists() } ?: emptyList()
+        if (splits.isEmpty()) {
+            val tmp = Ops.copy(listOf(File(app.info.sourceDir)), dir, job).first()
+            val dst = if (unique) Ops.unique(dir, safeName(app)) else File(dir, safeName(app))
+            tmp.renameTo(dst); return dst
+        }
+        val name = safeName(app).removeSuffix(".apk") + ".apks"
+        val dst = if (unique) Ops.unique(dir, name) else File(dir, name)
+        val parts = (listOf(app.info.sourceDir) + splits).map { File(it) }
+        job.total = parts.sumOf { it.length() }
+        java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(dst))).use { zo ->
+            for ((i, p) in parts.withIndex()) {
+                zo.putNextEntry(java.util.zip.ZipEntry(if (i == 0) "base.apk" else p.name))
+                p.inputStream().use { inp -> val buf = ByteArray(1 shl 16); while (true) { job.check(); val n = inp.read(buf); if (n < 0) break; zo.write(buf, 0, n); job.done += n } }
+                zo.closeEntry()
+            }
+        }
+        return dst
+    }
+
+    private fun shareMany() {
+        val list = shown.filter { !it.system }.ifEmpty { shown }
+        val chosen = HashSet<App>()
+        val box = a.vbox()
+        for (app in list) box.addView(a.checkRow(app.name + "  ·  " + fmtSize(app.size), false).apply { setOnCheckedChangeListener { _, c -> if (c) chosen.add(app) else chosen.remove(app) } }, lp(MATCH, WRAP))
+        Dlg(a).title(L.t("Compartir apps", "Share apps")).scrollable(box)
+            .btn(L.t("Cancelar", "Cancel"), Pal.sub)
+            .btn(L.t("Compartir", "Share")) {
+                if (chosen.isEmpty()) return@btn
+                val dir = File(a.cacheDir, "apks").apply { deleteRecursively(); mkdirs() }
+                val outs = ArrayList<File>()
+                Ops.run(a, L.t("Preparando las apps", "Preparing the apps"), { job -> for (app in chosen) outs.add(pack(app, dir, job, true)) }) { err -> if (err == null) Open.share(a, outs) }
+            }.show()
+    }
+
     private fun backup(app: App, share: Boolean) {
         val dir = if (share) File(a.cacheDir, "apks").apply { deleteRecursively(); mkdirs() } else backupDir().apply { mkdirs() }
         var out: File? = null
-        Ops.run(a, L.t("Copiando APK", "Copying APK"), { job ->
-            val tmp = Ops.copy(listOf(File(app.info.sourceDir)), dir, job).first()
-            val dst = if (share) File(dir, safeName(app)) else Ops.unique(dir, safeName(app))
-            tmp.renameTo(dst); out = dst
+        Ops.run(a, if (share) L.t("Preparando la app", "Preparing the app") else L.t("Copiando APK", "Copying APK"), { job ->
+            out = pack(app, dir, job, !share)
         }) { err ->
             val f = out
             if (err != null || f == null) { Snack.show(view, L.t("No se pudo copiar el APK", "Couldn't copy the APK")); return@run }
@@ -164,7 +200,7 @@ class AppsScreen(a: MainActivity) : Screen(a) {
                 Ops.scan(a, listOf(f))
                 Snack.show(view, L.t("Guardado en Best Files/Apps", "Saved to Best Files/Apps"), L.t("Ver", "View")) { a.push(FilesScreen(a, Mode.Folder(dir))) }
             }
-            if (app.info.splitSourceDirs?.isNotEmpty() == true) a.toast(L.t("Esta app viene en varias partes: se copió solo la principal", "This app is split: only the main part was copied"))
+            if (app.info.splitSourceDirs?.isNotEmpty() == true) a.toast(L.t("Esta app viene en varias partes: se guardó completa como .apks (se instala con Best Files)", "This app is split: saved complete as .apks (install it with Best Files)"))
         }
     }
 

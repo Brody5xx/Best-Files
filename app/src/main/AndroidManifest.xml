@@ -50,6 +50,7 @@
             android:theme="@style/ViewerTheme"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
 
+        <receiver android:name=".InstallReceiver" android:exported="false" />
         <receiver android:name=".TimerReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
