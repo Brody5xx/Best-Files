@@ -199,7 +199,16 @@ object Vol {
     fun name(t: String = target) = when (t) { "bar" -> L.t("Barra de sonido", "Soundbar"); "tv" -> L.t("TV Samsung", "Samsung TV"); else -> L.t("Aparato Android", "Android device") }
     fun next() { val o = options(); target = o[(o.indexOf(target) + 1) % o.size] }
 
-    fun up() = when (target) { "bar" -> Soundbar.volUp(); "tv" -> Samsung.key("KEY_VOLUP"); else -> Adb.key(24) }
-    fun down() = when (target) { "bar" -> Soundbar.volDown(); "tv" -> Samsung.key("KEY_VOLDOWN"); else -> Adb.key(25) }
-    fun mute() = when (target) { "bar" -> Soundbar.mute(); "tv" -> Samsung.key("KEY_MUTE"); else -> Adb.key(164) }
+    fun up() = when (target) { "bar" -> Soundbar.volUp(); "tv" -> Samsung.key("KEY_VOLUP"); else -> { cec(); Adb.key(24) } }
+    fun down() = when (target) { "bar" -> Soundbar.volDown(); "tv" -> Samsung.key("KEY_VOLDOWN"); else -> { cec(); Adb.key(25) } }
+    fun mute() = when (target) { "bar" -> Soundbar.mute(); "tv" -> Samsung.key("KEY_MUTE"); else -> { cec(); Adb.key(164) } }
+
+    /** Para que el volumen de la caja Android llegue a la TV por el cable HDMI (HDMI-CEC), como el control original */
+    @Volatile private var cecHost: String? = null
+    private fun cec() {
+        val h = Adb.device?.host ?: return
+        if (cecHost == h) return
+        cecHost = h
+        Thread { try { Adb.sh("settings put global hdmi_control_enabled 1; settings put global hdmi_control_volume_control_enabled 1; cmd hdmi_control cec_setting set volume_control_enabled 1 2>/dev/null; cmd hdmi_control cec_setting set hdmi_cec_enabled 1 2>/dev/null") } catch (_: Exception) {} }.start()
+    }
 }
