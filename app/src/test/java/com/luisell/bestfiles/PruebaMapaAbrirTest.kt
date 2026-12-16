@@ -30,14 +30,14 @@ class PruebaMapaAbrirTest {
         val act = Robolectric.buildActivity(MainActivity::class.java).setup().visible().get(); idle()
         val cam = File(Storage.root, "DCIM/Camera").apply { mkdirs() }
         for (i in 0 until 8) File(cam, "20251129_17113$i.jpg").outputStream().use { Bitmap.createBitmap(4000, 3000, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF888888.toInt()) }.compress(Bitmap.CompressFormat.JPEG, 80, it) }
-        val f = File(cam, "20251129_171138.jpg")
+        val f = File(cam, "20251129_171137.jpg")
         val p = GeoIndex.P(f.absolutePath, 40.7, -73.6, f.lastModified())
         val ms = PhotoMapScreen(act); act.push(ms, false); idle()
-        org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(ms, "showPhotos", org.robolectric.util.ReflectionHelpers.ClassParameter.from(String::class.java, "1 fotos aquí"), org.robolectric.util.ReflectionHelpers.ClassParameter.from(List::class.java, listOf(p)))
+        org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(ms, "gallery", org.robolectric.util.ReflectionHelpers.ClassParameter.from(String::class.java, "1 foto aquí"), org.robolectric.util.ReflectionHelpers.ClassParameter.from(List::class.java, listOf(p)))
         idle()
-        val fs = act.stack.last() as FilesScreen
+        val fs = act.stack.last() as PlaceGallery
         val r = rvs(fs.view).first(); r.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1500, View.MeasureSpec.EXACTLY)); r.layout(0, 0, 1080, 1500); idle()
-        r.findViewHolderForAdapterPosition(0)!!.itemView.performClick(); idle()
+        r.findViewHolderForAdapterPosition(1)!!.itemView.performClick(); idle()
         val i: Intent = shadowOf(act).nextStartedActivity
         println("abre: ${i.component?.shortClassName} ${i.extras?.keySet()}")
         val va = Robolectric.buildActivity(ViewerActivity::class.java, i).setup().visible().get()
