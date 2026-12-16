@@ -30,7 +30,8 @@ sealed class Mode {
     object Search : Mode()
     object TrashBin : Mode()
     class Finder(val find: Find) : Mode()
-    class Items(val title: String, val items: List<FItem>) : Mode()
+    /** days != null: galería de fotos (cuadrícula sin nombres, agrupada por día; la fecha de cada foto por su ruta) */
+    class Items(val title: String, val items: List<FItem>, val days: Map<String, Long>? = null) : Mode()
 }
 
 /** Pantalla de archivos: carpetas, categorías, búsqueda y papelera */
@@ -45,6 +46,9 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
     private val bar = ctx.hbox().apply { setPadding(6.dp, 6.dp, 6.dp, 6.dp); minimumHeight = 60.dp }
     private val selBarTop = ctx.hbox().apply { setPadding(6.dp, 6.dp, 6.dp, 6.dp); minimumHeight = 60.dp; visibility = View.GONE }
     private val title = ctx.label("", 20f, Pal.text, true, 1)
+    /** Galería de fotos por día (fotos de un lugar) */
+    private val gallery: Map<String, Long>? = (mode as? Mode.Items)?.days
+    fun setTitle(t: String) { title.text = t }
     private val sub = ctx.label("", 12.5f, Pal.sub, lines = 1)
     private val selCount = ctx.label("", 19f, Pal.text, true, 1)
     private val crumbs = ctx.hbox().apply { setPadding(14.dp, 0, 14.dp, 0) }
@@ -78,12 +82,14 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         get() = Prefs.sp.getBoolean(sortKey + "sortDesc", isCat); set(v) = Prefs.sp.edit().putBoolean(sortKey + "sortDesc", v).apply()
     private var grid: Boolean
         get() = when (mode) {
+            is Mode.Items -> mode.days != null || Prefs.grid
             is Mode.Category -> Prefs.sp.getBoolean("grid_" + mode.cat.name, mode.cat == Cat.IMAGES || mode.cat == Cat.VIDEOS)
             is Mode.Finder -> Prefs.sp.getBoolean("grid_f_" + mode.find.name, mode.find == Find.HIDDEN)
             else -> Prefs.grid
         }
         set(v) {
             when (mode) {
+                is Mode.Items -> if (mode.days == null) Prefs.grid = v
                 is Mode.Category -> Prefs.sp.edit().putBoolean("grid_" + mode.cat.name, v).apply()
                 is Mode.Finder -> Prefs.sp.edit().putBoolean("grid_f_" + mode.find.name, v).apply()
                 else -> Prefs.grid = v
@@ -96,7 +102,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         buildBar()
         main.addView(bar, lp(MATCH, WRAP))
         main.addView(selBarTop, lp(MATCH, WRAP))
-        if (mode !is Mode.Search) main.addView(buildFilter(), lp(MATCH, WRAP).m(l = 14.dp, r = 14.dp, b = 6.dp))
+        if (mode !is Mode.Search && gallery == null) main.addView(buildFilter(), lp(MATCH, WRAP).m(l = 14.dp, r = 14.dp, b = 6.dp))
         if (isFolder) main.addView(crumbScroll, lp(MATCH, 36.dp).m(b = 4.dp))
         if (mode is Mode.Search) buildSearch()
         val content = FrameLayout(ctx)
@@ -159,7 +165,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             is Mode.TrashBin -> loadTrash(true)
             is Mode.Search -> showEmpty("search", L.t("Escribe para buscar en todo el teléfono", "Type to search your whole phone"))
             is Mode.Finder -> loadFind(true)
-            is Mode.Items -> { adapter.setItems(mode.items); sub.text = fmtItems(mode.items.size) + "  ·  " + fmtSize(mode.items.sumOf { it.size }); rv.scheduleLayoutAnimation() }
+            is Mode.Items -> { adapter.setItems(mode.items); itemsSub(); rv.scheduleLayoutAnimation() }
         }
         updatePasteBar()
     }
@@ -215,7 +221,8 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
                     PopMenu.Item("trash", L.t("Vaciar papelera", "Empty trash"), Pal.danger) { emptyTrash() },
                 ))
             })
-            is Mode.Search, is Mode.Items -> {}
+            is Mode.Items -> if (mode.days != null) bar.addView(ctx.iconBtn("play") { val fs = adapter.items.filter { it.file.exists() }.map { it.file }; if (fs.isNotEmpty()) ViewerActivity.open(a, fs[0], list = fs) })
+            is Mode.Search -> {}
         }
         title.text = when (mode) {
             is Mode.Category -> mode.cat.title
@@ -269,9 +276,24 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
 
     private fun applyLayout() {
         adapter.grid = grid
+        if (gallery != null) {
+            adapter.photoGrid = true
+            val g = GalleryDays(ctx, 3, { adapter.items }) { f -> gallery[f.path] ?: f.modified }
+            rv.layoutManager = GridLayoutManager(ctx, 3).apply { spanSizeLookup = g.spans }
+            rv.addItemDecoration(g)
+            rv.setPadding(10.dp, 0, 10.dp, 110.dp)
+            adapter.notifyDataSetChanged()
+            return
+        }
         val w = ctx.resources.displayMetrics.widthPixels / ctx.resources.displayMetrics.density
         rv.layoutManager = if (grid) GridLayoutManager(ctx, maxOf(3, (w / 118).toInt())) else LinearLayoutManager(ctx)
         adapter.notifyDataSetChanged()
+    }
+
+    private fun itemsSub() {
+        val l = adapter.all
+        sub.text = if (gallery != null) (if (l.size == 1) L.t("1 foto", "1 photo") else L.t("${l.size} fotos", "${l.size} photos")) + "  ·  " + fmtSize(l.sumOf { it.size })
+            else fmtItems(l.size) + "  ·  " + fmtSize(l.sumOf { it.size })
     }
 
     // ---------- Cargar ----------
@@ -474,7 +496,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             is Mode.Category -> loadCategory(false)
             is Mode.TrashBin -> loadTrash(false)
             is Mode.Search -> searchField?.let { search(it.text.toString().trim()) }
-            is Mode.Items -> { val keep = adapter.all.filter { it.file.exists() }; if (keep.size != adapter.all.size) adapter.setItems(keep); if (keep.isEmpty()) showEmpty("check", L.t("Listo, no queda nada", "Done, nothing left")) }
+            is Mode.Items -> { val keep = adapter.all.filter { it.file.exists() }; if (keep.size != adapter.all.size) { adapter.setItems(keep); itemsSub() }; if (keep.isEmpty()) showEmpty("check", L.t("Listo, no queda nada", "Done, nothing left")) }
             is Mode.Finder -> if (mode.find == Find.RECENT || mode.find == Find.LOCKED) loadFind(false)
                 else { val keep = adapter.all.filter { it.file.exists() }; if (keep.size != adapter.all.size) adapter.setItems(keep) }
         }
@@ -515,6 +537,12 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
     // ---------- Tocar ----------
     private fun click(it: FItem, p: Int) {
         if (adapter.selecting) { toggle(it, p); return }
+        // galería: tocar una foto muestra su panel con opciones (Abrir, Compartir, Marcar, Más)
+        if (gallery != null) {
+            rv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            QuickLook(a, adapter.items.toList(), p, { f -> val i = adapter.items.indexOfFirst { x -> x.path == f.path }; if (i >= 0) toggle(f, i) }) { f -> selectFile(f.file, true) }
+            return
+        }
         if (isTrash) { trashPreview(it); return }
         if (it.isDir) {
             if (isFolder) { saveScroll(); loadFolder(it.file, 1) }
@@ -1283,3 +1311,51 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
 
 @Suppress("unused")
 private fun LinearLayout.unused() {}
+
+/** Cuadrícula de fotos agrupada por día: el título del día va encima y cada día empieza en una fila nueva */
+class GalleryDays(ctx: android.content.Context, private val cols: Int, private val items: () -> List<FItem>, private val date: (FItem) -> Long) : RecyclerView.ItemDecoration() {
+    private val headH = 50.dp
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = Pal.text; textSize = 15.5f * ctx.resources.displayMetrics.scaledDensity; typeface = android.graphics.Typeface.DEFAULT_BOLD
+    }
+    private val fmt = java.text.SimpleDateFormat(if (L.es) "EEEE d 'de' MMMM 'de' yyyy" else "EEEE, MMMM d, yyyy", if (L.es) java.util.Locale("es") else java.util.Locale.US)
+    // por cada foto: su lugar dentro del día (0, 1, 2...) y el nombre del día
+    private var key = ""
+    private var pos = IntArray(0); private var size = IntArray(0); private var label = arrayOf<String>()
+    private fun calc() {
+        val l = items()
+        val k = "${l.size}:${l.firstOrNull()?.path}:${l.lastOrNull()?.path}"
+        if (k == key) return
+        key = k
+        pos = IntArray(l.size); size = IntArray(l.size); label = Array(l.size) { "" }
+        var start = 0
+        for (i in l.indices) {
+            val d = fmt.format(java.util.Date(date(l[i]))).replaceFirstChar { it.uppercase() }
+            label[i] = d
+            if (i > 0 && d != label[i - 1]) start = i
+            pos[i] = i - start
+        }
+        // cuántas fotos tiene el día de cada foto
+        var i = 0
+        while (i < l.size) { var j = i; while (j + 1 < l.size && label[j + 1] == label[i]) j++; for (x in i..j) size[x] = j - i + 1; i = j + 1 }
+    }
+    val spans = object : GridLayoutManager.SpanSizeLookup() {
+        override fun getSpanSize(p: Int): Int {
+            calc(); if (p !in pos.indices) return 1
+            // la última foto del día ocupa lo que queda de la fila, así el día siguiente empieza en fila nueva
+            return if (pos[p] == size[p] - 1) cols - pos[p] % cols else 1
+        }
+    }
+    override fun getItemOffsets(out: android.graphics.Rect, v: View, parent: RecyclerView, st: RecyclerView.State) {
+        val p = parent.getChildAdapterPosition(v); calc()
+        if (p in pos.indices && pos[p] < cols) out.top = headH
+    }
+    override fun onDraw(c: android.graphics.Canvas, parent: RecyclerView, st: RecyclerView.State) {
+        calc()
+        for (i in 0 until parent.childCount) {
+            val v = parent.getChildAt(i); val p = parent.getChildAdapterPosition(v)
+            if (p !in pos.indices || pos[p] != 0) continue
+            c.drawText(label[p], parent.paddingLeft + 8f.dp, v.top + v.translationY - 16f.dp, paint)
+        }
+    }
+}

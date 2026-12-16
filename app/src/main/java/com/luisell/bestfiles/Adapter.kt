@@ -22,6 +22,9 @@ class FileAdapter(
     val selected = LinkedHashSet<String>()
     var selecting = false
     var grid = false
+    /** Cuadrícula de fotos sin nombres (galería) */
+    var photoGrid = false
+    var photoCols = 3
     /** Tocar la foto pequeña mientras hay cosas marcadas (para verla sin desmarcar) */
     var onThumb: ((FItem, Int) -> Boolean)? = null
     /** Tocar la miniatura sin estar seleccionando: vista rápida */
@@ -56,6 +59,32 @@ class FileAdapter(
         val thumb = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true }
         val play = ImageView(c).apply { setImageDrawable(Ic("play", Color.WHITE)); setPadding(5.dp, 5.dp, 4.dp, 5.dp); background = round(0x88000000.toInt(), 20f); visibility = View.GONE }
         val check = ImageView(c).apply { visibility = View.GONE; setPadding(4.dp, 4.dp, 4.dp, 4.dp) }
+        if (viewType == 1 && photoGrid) {
+            // galería: solo la foto cuadrada, con la marca encima al seleccionar
+            // cada foto mide un tercio del ancho, aunque la última del día ocupe el resto de la fila
+            val root = object : FrameLayout(c) {
+                override fun onMeasure(ws: Int, hs: Int) {
+                    val rv = parent as? View
+                    val w = View.MeasureSpec.getSize(ws)
+                    val cell = if (rv != null && rv.width > 0) (rv.width - rv.paddingLeft - rv.paddingRight) / photoCols else w
+                    val inner = View.MeasureSpec.makeMeasureSpec(cell - 4.dp, View.MeasureSpec.EXACTLY)
+                    getChildAt(0).measure(inner, inner)
+                    setMeasuredDimension(w, cell)
+                }
+                override fun onLayout(ch: Boolean, l: Int, t: Int, r: Int, b: Int) { getChildAt(0).layout(2.dp, 2.dp, 2.dp + getChildAt(0).measuredWidth, 2.dp + getChildAt(0).measuredHeight) }
+            }
+            thumbBox.background = round(Pal.card2, 12f)
+            thumb.outlineProvider = RoundOutline(12f.dp)
+            thumbBox.foreground = ripple(null, 12f)
+            thumbBox.addView(icon, FrameLayout.LayoutParams(36.dp, 36.dp, Gravity.CENTER))
+            thumbBox.addView(thumb, FrameLayout.LayoutParams(MATCH, MATCH))
+            thumbBox.addView(play, FrameLayout.LayoutParams(28.dp, 28.dp, Gravity.CENTER))
+            thumbBox.addView(check, FrameLayout.LayoutParams(28.dp, 28.dp, Gravity.TOP or Gravity.END).apply { setMargins(0, 7.dp, 7.dp, 0) })
+            root.addView(thumbBox, FrameLayout.LayoutParams(MATCH, MATCH))
+            root.layoutParams = RecyclerView.LayoutParams(MATCH, WRAP)
+            val name = TextView(c).apply { visibility = View.GONE }
+            return VH(root, thumbBox, icon, thumb, name, null, check, play)
+        }
         if (viewType == 1) {
             val root = c.vbox().apply { setPadding(5.dp, 5.dp, 5.dp, 8.dp); background = ripple(null, 16f) }
             val sq = SquareFrame(c)
@@ -138,6 +167,10 @@ class FileAdapter(
 
     private fun bindCheck(h: VH, it: FItem, animate: Boolean) {
         val sel = it.path in selected
+        if (photoGrid) {
+            val sc = if (sel) 0.86f else 1f
+            if (animate) h.thumbBox.animate().scaleX(sc).scaleY(sc).setDuration(200).start() else { h.thumbBox.scaleX = sc; h.thumbBox.scaleY = sc }
+        } else
         h.root.background = ripple(if (sel) round(Pal.accentSoft, 16f) else null, 16f)
         if (!selecting) { h.check.visibility = View.GONE; return }
         h.check.visibility = View.VISIBLE

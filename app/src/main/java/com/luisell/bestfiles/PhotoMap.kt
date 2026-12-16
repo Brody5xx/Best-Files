@@ -357,119 +357,26 @@ class PhotoMapScreen(a: MainActivity) : Screen(a) {
         ViewerActivity.open(a, files[0], list = files)
     }
 
-    /** Las fotos de un lugar en una galería (cuadrícula) */
-    private fun gallery(title: String, list: List<GeoIndex.P>) {
-        val l = list.filter { File(it.path).exists() }
+    /** Las fotos de un lugar en una galería por día: tocar = opciones de la foto, mantener presionado = marcar varias */
+    private fun gallery(title0: String, list: List<GeoIndex.P>) {
+        val l = list.filter { File(it.path).exists() }.sortedByDescending { it.date }
         if (l.isEmpty()) return
-        a.push(PlaceGallery(a, title, l))
+        val known = placeNames[key(l[0])] ?: try { org.json.JSONObject(Prefs.sp.getString("geo_places", "{}") ?: "{}").optString(key(l[0])).ifEmpty { null } } catch (_: Exception) { null }
+        val fs = FilesScreen(a, Mode.Items(known ?: title0.takeUnless { it.endsWith(L.t("fotos aquí", "photos here")) } ?: L.t("Fotos de este lugar", "Photos of this place"),
+            l.map { FItem(File(it.path)) }, l.associate { it.path to it.date }))
+        a.push(fs)
+        // si todavía no se sabe el nombre del lugar, se busca y se pone arriba
+        if (known == null) Ops.io.execute {
+            val name = try {
+                @Suppress("DEPRECATION") android.location.Geocoder(a, if (L.es) java.util.Locale("es") else java.util.Locale.US).getFromLocation(l[0].lat, l[0].lon, 1)?.firstOrNull()?.let { ad ->
+                    listOfNotNull(ad.locality ?: ad.subAdminArea, ad.adminArea, ad.countryName).distinct().joinToString(", ")
+                } ?: ""
+            } catch (_: Exception) { "" }
+            if (name.isNotEmpty()) Ops.main.post { placeNames[key(l[0])] = name; fs.setTitle(name) }
+        }
     }
 
     override fun resume() { if (pts.isEmpty()) load() }
     override fun closed() { map.release() }
 }
 
-/** Galería de las fotos de un lugar: todas a la vez, agrupadas por día. Tocas una y se abre grande (y puedes deslizar). */
-class PlaceGallery(a: MainActivity, private val title: String, pts: List<GeoIndex.P>) : Screen(a) {
-    override val view = FrameLayout(a)
-    private val sorted = pts.sortedByDescending { it.date }
-    private val files = ArrayList(sorted.map { File(it.path) })
-    private val dates = HashMap<String, Long>().apply { sorted.forEach { put(it.path, it.date) } }
-    // filas: encabezado de día (String) o foto (índice en files)
-    private val rows = ArrayList<Any>()
-    private val grid = RecyclerView(a)
-    private val cols = 3
-    private var count: TextView? = null
-
-    private class PicVH(v: View, val iv: ImageView) : RecyclerView.ViewHolder(v)
-    private class DayVH(val t: TextView) : RecyclerView.ViewHolder(t)
-
-    init {
-        view.setBackgroundColor(Pal.bg)
-        rebuild()
-        val col = a.vbox()
-        val bar = a.hbox().apply { setPadding(6.dp, 6.dp, 10.dp, 6.dp); minimumHeight = 60.dp; gravity = Gravity.CENTER_VERTICAL }
-        bar.addView(a.iconBtn("back") { a.onBackPressed() })
-        val tt = a.vbox()
-        tt.addView(FitTitle(a, title, 19f).apply { setTextColor(Pal.text); typeface = android.graphics.Typeface.DEFAULT_BOLD })
-        count = a.label(if (files.size == 1) L.t("1 foto", "1 photo") else L.t("${files.size} fotos", "${files.size} photos"), 13f, Pal.sub)
-        tt.addView(count)
-        bar.addView(tt, lp(0, WRAP, 1f).m(l = 4.dp))
-        bar.addView(a.iconBtn("play") { open(0) })
-        col.addView(bar, lp(MATCH, WRAP))
-        val gap = 3.dp
-        val glm = androidx.recyclerview.widget.GridLayoutManager(a, cols)
-        glm.spanSizeLookup = object : androidx.recyclerview.widget.GridLayoutManager.SpanSizeLookup() { override fun getSpanSize(p: Int) = if (rows[p] is String) cols else 1 }
-        grid.layoutManager = glm
-        grid.setPadding(10.dp, 0, 10.dp, 30.dp); grid.clipToPadding = false
-        grid.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
-            override fun getItemCount() = rows.size
-            override fun getItemViewType(p: Int) = if (rows[p] is String) 0 else 1
-            override fun onCreateViewHolder(parent: ViewGroup, type: Int): RecyclerView.ViewHolder {
-                if (type == 0) return DayVH(a.label("", 15f, Pal.text, true).apply { setPadding(6.dp, 16.dp, 6.dp, 8.dp); layoutParams = RecyclerView.LayoutParams(MATCH, WRAP) })
-                val box = object : FrameLayout(a) { override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, w) }
-                box.layoutParams = RecyclerView.LayoutParams(MATCH, WRAP).apply { setMargins(gap / 2, gap / 2, gap / 2, gap / 2) }
-                box.background = round(Pal.card, 12f); box.clipToOutline = true
-                box.outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, 12f.dp) } }
-                val iv = ImageView(a).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-                box.addView(iv, FrameLayout.LayoutParams(MATCH, MATCH))
-                box.foreground = ripple(null, 12f)
-                return PicVH(box, iv)
-            }
-            override fun onBindViewHolder(h: RecyclerView.ViewHolder, p: Int) {
-                val r = rows[p]
-                if (h is DayVH) { h.t.text = r as String; return }
-                h as PicVH; val i = r as Int
-                h.iv.setImageDrawable(null); h.iv.alpha = 0f
-                Thumbs.load(h.iv, files[i], Kind.IMAGE, 360) { h.iv.animate().alpha(1f).setDuration(220).start() }
-                h.itemView.setOnClickListener { quick(i) }
-                h.itemView.scaleX = 0.92f; h.itemView.scaleY = 0.92f
-                h.itemView.animate().scaleX(1f).scaleY(1f).setDuration(260).setStartDelay((minOf(p, 15) * 18).toLong()).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-            }
-        }
-        col.addView(grid, lp(MATCH, 0, 1f))
-        view.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
-    }
-
-    private fun rebuild() {
-        rows.clear()
-        val fmtDay = java.text.SimpleDateFormat("EEEE d 'de' MMMM 'de' yyyy".takeIf { L.es } ?: "EEEE, MMMM d, yyyy", if (L.es) java.util.Locale("es") else java.util.Locale.US)
-        var last = ""
-        files.forEachIndexed { i, f ->
-            val d = fmtDay.format(java.util.Date(dates[f.path] ?: f.lastModified())).replaceFirstChar { it.uppercase() }
-            if (d != last) { rows += d; last = d }
-            rows += i
-        }
-        count?.text = if (files.size == 1) L.t("1 foto", "1 photo") else L.t("${files.size} fotos", "${files.size} photos")
-    }
-
-    /** Tocar una foto: el panel con sus opciones (Abrir, Compartir, Marcar, Más), como en las carpetas */
-    private fun quick(i: Int) {
-        val items = files.filter { it.exists() }.map { FItem(it) }
-        val p = items.indexOfFirst { it.path == files[i].absolutePath }
-        if (p < 0) return
-        view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-        QuickLook(a, items, p, { f -> asFiles(items, f, false) }) { f -> asFiles(items, f, true) }
-    }
-
-    /** Marcar o "Más": se abren las fotos del lugar como archivos, con esa foto marcada y todas las opciones */
-    private fun asFiles(items: List<FItem>, f: FItem, more: Boolean) {
-        val fs = FilesScreen(a, Mode.Items(title, items))
-        a.push(fs)
-        fs.view.post { fs.selectFile(f.file, more) }
-    }
-
-    /** Si al volver alguna foto se borró o se movió, se quita de la galería */
-    override fun resume() {
-        if (files.all { it.exists() }) return
-        val keep = files.filter { it.exists() }
-        if (keep.isEmpty()) { a.onBackPressed(); return }
-        files.clear(); files.addAll(keep)
-        rebuild(); grid.adapter?.notifyDataSetChanged()
-    }
-
-    private fun open(i: Int) {
-        val ex = files.filter { it.exists() }
-        val f = files[i].takeIf { it.exists() } ?: ex.firstOrNull() ?: return
-        ViewerActivity.open(a, f, list = ex)
-    }
-}

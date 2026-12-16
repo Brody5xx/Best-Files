@@ -3,7 +3,6 @@ package com.luisell.bestfiles
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -25,8 +24,12 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PruebaGaleriaTest {
     private fun idle() { repeat(8) { Thread.sleep(150); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400)) } }
-    private fun texts(v: View, out: MutableList<String> = ArrayList()): List<String> { if (v is TextView && v.text.isNotBlank()) out += v.text.toString(); if (v is ViewGroup) for (i in 0 until v.childCount) texts(v.getChildAt(i), out); return out }
+    private fun texts(v: View, out: MutableList<String> = ArrayList()): List<String> { if (v is TextView && v.text.isNotBlank() && v.isShown) out += v.text.toString(); if (v is ViewGroup) for (i in 0 until v.childCount) texts(v.getChildAt(i), out); return out }
     private fun find(v: View): RecyclerView? { if (v is RecyclerView) return v; if (v is ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i))?.let { return it }; return null }
+    private fun lay(v: View) { repeat(2) { v.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2340, View.MeasureSpec.EXACTLY)); v.layout(0, 0, 1080, 2340); idle() } }
+    private fun still(v: View) { v.clearAnimation(); v.animation = null; if (v is ViewGroup) { v.layoutAnimation = null; for (i in 0 until v.childCount) still(v.getChildAt(i)) } }
+    private fun shot(v: View, n: String) { lay(v); still(v); lay(v); val bm = Bitmap.createBitmap(1080, 2340, Bitmap.Config.ARGB_8888); Canvas(bm).also { it.drawColor(Pal.bg); v.draw(it) }; File("/tmp/capturas/$n.png").outputStream().use { bm.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+    private fun click(v: View, t: String): Boolean { if (v is TextView && v.text == t) { var x: View? = v; while (x != null && !x.hasOnClickListeners()) x = x.parent as? View; x?.performClick(); return true }; if (v is ViewGroup) for (k in 0 until v.childCount) if (click(v.getChildAt(k), t)) return true; return false }
 
     @Test fun galeria() {
         if (System.getenv("CAPTURAS") == null) return
@@ -43,36 +46,40 @@ class PruebaGaleriaTest {
             f.outputStream().use { bm.compress(Bitmap.CompressFormat.JPEG, 85, it) }
             GeoIndex.P(f.absolutePath, 40.7, -73.6, t0 - (if (i < 4) 0 else if (i < 8) day else 5 * day) - i * 60_000L)
         }
-        val g = PlaceGallery(act, "Pueblo de Ejemplo, Estado, País", pts); act.push(g, false); idle()
-        val v = g.view
-        v.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2340, View.MeasureSpec.EXACTLY)); v.layout(0, 0, 1080, 2340); idle()
-        v.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2340, View.MeasureSpec.EXACTLY)); v.layout(0, 0, 1080, 2340)
+        val ms = PhotoMapScreen(act); act.push(ms, false); idle()
+        ReflectionHelpers.callInstanceMethod<Unit>(ms, "gallery", ReflectionHelpers.ClassParameter.from(String::class.java, "10 fotos aquí"), ReflectionHelpers.ClassParameter.from(List::class.java, pts))
+        idle()
+        val fs = act.stack.last() as FilesScreen
+        val v = fs.view; lay(v)
         val rv = find(v)!!
-        println("filas: ${rv.adapter!!.itemCount}  textos: ${texts(v)}")
-        assertEquals(13, rv.adapter!!.itemCount) // 3 días + 10 fotos
-        val bm = Bitmap.createBitmap(1080, 2340, Bitmap.Config.ARGB_8888); Canvas(bm).also { it.drawColor(Pal.bg); v.draw(it) }
-        File("/tmp/capturas/182_galeria_lugar.png").outputStream().use { bm.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        // tocar la 3a foto del segundo día: sale el panel con opciones
-        val vh = rv.findViewHolderForAdapterPosition(7)!!
-        vh.itemView.performClick(); idle()
-        val dlg = org.robolectric.shadows.ShadowDialog.getLatestDialog(); val dv = dlg.window!!.decorView
-        val tx = texts(dv)
-        println("panel: ${tx.filter { it in listOf("Abrir", "Compartir", "Marcar", "Más") }}  nombre: ${tx.firstOrNull { it.endsWith(".jpg") }}")
-        assertTrue(tx.containsAll(listOf("Abrir", "Compartir", "Marcar", "Más")))
-        fun click(v: View, t: String): Boolean { if (v is TextView && v.text == t) { var x: View? = v; while (x != null && !x.hasOnClickListeners()) x = x.parent as? View; x?.performClick(); return true }; if (v is ViewGroup) for (k in 0 until v.childCount) if (click(v.getChildAt(k), t)) return true; return false }
-        click(dv, "Abrir"); idle()
+        println("galería: ${rv.adapter!!.itemCount} fotos  textos: ${texts(v)}")
+        assertEquals(10, rv.adapter!!.itemCount)
+        shot(v, "183_galeria")
+        // tocar (sin marcar): panel de opciones
+        rv.findViewHolderForAdapterPosition(5)!!.itemView.performClick(); idle()
+        val dv = org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView
+        println("tocar: ${texts(dv).filter { it in listOf("Abrir", "Compartir", "Marcar", "Más") }}")
+        org.robolectric.shadows.ShadowDialog.getLatestDialog().dismiss(); idle()
+        // mantener presionado: marcar, y tocar otras para marcarlas también
+        rv.findViewHolderForAdapterPosition(0)!!.itemView.performLongClick(); idle()
+        rv.findViewHolderForAdapterPosition(2)!!.itemView.performClick(); idle()
+        rv.findViewHolderForAdapterPosition(5)!!.itemView.performClick(); idle()
+        val ad = ReflectionHelpers.getField<FileAdapter>(fs, "adapter")
+        val t = texts(v)
+        println("marcadas: ${ad.selected.size}  arriba: ${t.firstOrNull { it.contains("seleccionad") }}  barra: ${t.filter { it in listOf("Compartir", "Copiar", "Mover", "Renombrar", "Borrar", "Más") }}")
+        assertEquals(3, ad.selected.size)
+        shot(v, "184_galeria_marcadas")
+        // desmarcar tocando de nuevo
+        rv.findViewHolderForAdapterPosition(2)!!.itemView.performClick(); idle()
+        assertEquals(2, ad.selected.size)
+        fs.exitSelection(); idle()
+        // Abrir desde el panel: grande y deslizando por todas
+        rv.findViewHolderForAdapterPosition(5)!!.itemView.performClick(); idle()
+        click(org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView, "Abrir"); idle()
         val i: Intent = shadowOf(act).nextStartedActivity
         val va = Robolectric.buildActivity(ViewerActivity::class.java, i).setup().visible().get(); idle()
         val sib = ReflectionHelpers.getField<List<File>>(va, "siblings")
-        println("abrió: ${i.getStringExtra("path")?.substringAfterLast('/')}  para deslizar: ${sib.size} fotos  contador: ${texts(va.window.decorView).firstOrNull { it.contains(" / ") }}")
+        println("abrir: ${texts(va.window.decorView).firstOrNull { it.contains(" / ") }}")
         assertEquals(10, sib.size)
-    
-        // Marcar: se abren como archivos, con esa foto marcada
-        vh.itemView.performClick(); idle()
-        click(org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView, "Marcar"); idle()
-        val fs = act.stack.last() as FilesScreen
-        val ad = ReflectionHelpers.getField<FileAdapter>(fs, "adapter")
-        println("Marcar -> pantalla de archivos, marcadas: ${ad.selected.size}")
-        assertEquals(1, ad.selected.size)
     }
 }

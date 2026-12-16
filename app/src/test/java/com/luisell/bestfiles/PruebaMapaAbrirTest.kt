@@ -35,9 +35,11 @@ class PruebaMapaAbrirTest {
         val ms = PhotoMapScreen(act); act.push(ms, false); idle()
         org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(ms, "gallery", org.robolectric.util.ReflectionHelpers.ClassParameter.from(String::class.java, "1 foto aquí"), org.robolectric.util.ReflectionHelpers.ClassParameter.from(List::class.java, listOf(p)))
         idle()
-        val fs = act.stack.last() as PlaceGallery
+        val fs = act.stack.last() as FilesScreen
         val r = rvs(fs.view).first(); r.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1500, View.MeasureSpec.EXACTLY)); r.layout(0, 0, 1080, 1500); idle()
-        r.findViewHolderForAdapterPosition(1)!!.itemView.performClick(); idle()
+        r.findViewHolderForAdapterPosition(0)!!.itemView.performClick(); idle()
+        run { fun click(v: View, t: String): Boolean { if (v is android.widget.TextView && v.text == t) { var x: View? = v; while (x != null && !x.hasOnClickListeners()) x = x.parent as? View; x?.performClick(); return true }; if (v is android.view.ViewGroup) for (k in 0 until v.childCount) if (click(v.getChildAt(k), t)) return true; return false }
+            click(org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView, "Abrir") }; idle()
         val i: Intent = shadowOf(act).nextStartedActivity
         println("abre: ${i.component?.shortClassName} ${i.extras?.keySet()}")
         val va = Robolectric.buildActivity(ViewerActivity::class.java, i).setup().visible().get()
