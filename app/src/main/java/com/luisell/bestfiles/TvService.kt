@@ -37,10 +37,31 @@ class TvService : Service() {
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         when (i?.action) {
             "stop" -> { finish(L.t("Desconectado", "Disconnected"), false); return START_NOT_STICKY }
-            "key" -> { val k = i.getIntExtra("k", 0); if (k != 0 && Adb.connected) Adb.key(k); return START_STICKY }
+            "key" -> { press(i.getIntExtra("k", 0)); return START_STICKY }
             else -> begin()
         }
         return START_STICKY
+    }
+
+    /** Un botón de la notificación: el volumen va a donde lo tengas puesto en la app (barra de sonido, TV Samsung o la caja) */
+    private fun press(k: Int) {
+        if (k == 0) return
+        Thread {
+            Prefs.init(applicationContext); L.update()
+            // si Android cerró la app, se vuelve a conectar a la TV antes de mandar el botón
+            if (!Adb.connected) {
+                val d = Adb.device ?: Adb.saved().firstOrNull()
+                try { if (d != null) { if (d.tls) Adb.connectTls(this, d.host, d.port.takeIf { it > 0 }) else Adb.connect(this, d.host, d.port) } } catch (_: Exception) {}
+            }
+            try {
+                when (k) {
+                    24 -> Vol.up()
+                    25 -> Vol.down()
+                    164 -> Vol.mute()
+                    else -> if (Adb.connected) Adb.key(k)
+                }
+            } catch (_: Exception) {}
+        }.start()
     }
 
     private fun channel(): NotificationManager {
@@ -60,7 +81,7 @@ class TvService : Service() {
         return (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "tv") else @Suppress("DEPRECATION") Notification.Builder(this))
             .setSmallIcon(R.drawable.ic_tv)
             .setContentTitle(L.t("Conectado a ", "Connected to ") + name)
-            .setContentText(L.t("Toca para abrir el control remoto", "Tap to open the remote"))
+            .setContentText(L.t("Volumen: ", "Volume: ") + Vol.name() + "  ·  " + L.t("toca para abrir el control", "tap to open the remote"))
             .setContentIntent(remote).setOngoing(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .addAction(act(R.drawable.ic_n_voldown, L.t("Bajar volumen", "Volume down"), key(25)))
