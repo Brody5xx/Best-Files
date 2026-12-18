@@ -32,17 +32,22 @@ class PruebaCapturaAppTest {
 
         // una captura de Instagram: se pregunta con notificación (sin panel)
         shadowOf(ctx).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true)
+        println("escala de animaciones: ${android.animation.ValueAnimator.getDurationScale()}")
         val svc = Robolectric.buildService(MediaWatchService::class.java).create().get()
         val dir = File(Storage.root, "DCIM/Screenshots").apply { mkdirs() }
         val f = File(dir, "Screenshot_20261217_205400_Instagram.jpg").apply { writeBytes(ByteArray(100)) }
         val q = ReflectionHelpers.getField<ArrayDeque<Pair<File, TempMedia.Type>>>(svc, "queue")
-        q.add(f to TempMedia.Type.SHOT)
+        println("puede mostrar panel: ${TempMedia.canOverlay(svc)}"); q.add(f to TempMedia.Type.SHOT)
         ReflectionHelpers.callInstanceMethod<Unit>(svc, "showNext")
-        shadowOf(Looper.getMainLooper()).idle()
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val n = shadowOf(nm).allNotifications.firstOrNull { it.actions?.size == 3 }
-        println("Instagram -> notificación: ${n?.extras?.getString("android.title")}  botones: ${n?.actions?.map { it.title }}  panel: ${ReflectionHelpers.getField<Any?>(svc, "panel")}")
+        println("Instagram -> notificación: ${n?.extras?.getString("android.title")}  botones: ${n?.actions?.map { it.title }}  panel esperando: ${ReflectionHelpers.getField<Any?>(svc, "panel") != null}")
         assertNotNull(n)
-        assertNull(ReflectionHelpers.getField<Any?>(svc, "panel"))
+        assertNotNull(ReflectionHelpers.getField<Any?>(svc, "panel"))
+        // el panel se queda hasta 10 minutos (aparece cuando sales de Instagram)
+        val t0 = android.os.SystemClock.uptimeMillis(); shadowOf(Looper.getMainLooper()).idle()
+        println("el panel se cerró solo a los ${(android.os.SystemClock.uptimeMillis() - t0) / 60000} minutos")
+        assertTrue(android.os.SystemClock.uptimeMillis() - t0 >= 600_000)
     }
 }

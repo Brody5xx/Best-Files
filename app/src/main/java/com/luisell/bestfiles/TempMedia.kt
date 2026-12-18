@@ -263,6 +263,8 @@ class MediaWatchService : Service() {
                         if (c.getLong(3) <= 0 && File(p).length() <= 0) { seen.remove(id); retry = true; continue }    // todavía se está guardando: se mira otra vez en un momento
                         if (p.contains("/.") || p.contains(" (720p)") || p.contains("(reducida)") || p.contains("/Temporales/")) continue
                         val t = TempMedia.classify(p, video) ?: continue
+                        // para poder revisar en Ajustes si de verdad se vio
+                        Prefs.sp.edit().putString("tmp_last", p).putLong("tmp_last_t", System.currentTimeMillis()).apply()
                         if (t.on) found.add(File(p) to t)
                     }
                 }
@@ -278,7 +280,9 @@ class MediaWatchService : Service() {
     private fun showNext() {
         val (f, t) = queue.removeFirstOrNull() ?: return
         if (!f.exists()) { showNext(); return }
-        if (!TempMedia.canOverlay(this) || TempMedia.hides(TempMedia.appOf(f.absolutePath))) { notifyAsk(f, t); showNext(); return }
+        if (!TempMedia.canOverlay(this)) { notifyAsk(f, t); showNext(); return }
+        // apps que tapan el panel (p. ej. Instagram): notificación ahora, y el panel espera a que salgas de esa app
+        if (TempMedia.hides(TempMedia.appOf(f.absolutePath))) { notifyAsk(f, t); showPanel(f, t, wait = true); return }
         showPanel(f, t)
     }
 
@@ -298,7 +302,7 @@ class MediaWatchService : Service() {
     private fun hidePanel() { panel?.let { try { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(it) } catch (_: Exception) {} }; panel = null }
 
     /** El panel que sale encima de todo */
-    private fun showPanel(f: File, t: TempMedia.Type) {
+    private fun showPanel(f: File, t: TempMedia.Type, wait: Boolean = false) {
         Pal.update(this)
         var touched = false
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -371,12 +375,15 @@ class MediaWatchService : Service() {
         card.animate().translationY(0f).alpha(1f).setDuration(320).setInterpolator(DecelerateInterpolator(2f)).start()
         // si no eliges nada en 15 segundos, se guarda normal (no se borra)
         // si no lo tocas, puede ser que la app de enfrente (p. ej. Instagram) haya tapado el panel: queda la pregunta en una notificación
-        bar.animate().scaleX(0f).setDuration(15_000).setInterpolator(null).withEndAction {
+        // la barrita solo muestra el tiempo; el cierre lo decide un temporizador (así funciona aunque el teléfono tenga las animaciones apagadas)
+        val wait0 = if (wait) 10 * 60_000L else 15_000L
+        bar.animate().scaleX(0f).setDuration(wait0).setInterpolator(null).start()
+        h.postDelayed({
             if (panel === root && chips.visibility == View.VISIBLE) {
-                if (!touched && f.exists() && TempMedia.all().none { it.path == f.absolutePath }) notifyAsk(f, t, late = true)
+                if (!wait && !touched && f.exists() && TempMedia.all().none { it.path == f.absolutePath }) notifyAsk(f, t, late = true)
                 dismiss(card)
             }
-        }.start()
+        }, wait0)
     }
 
     private fun dismiss(card: View) {
@@ -421,6 +428,13 @@ class TempScreen(a: MainActivity) : Screen(a) {
         })
         col.addView(main, lp(MATCH, WRAP).m(t = 4.dp))
         col.addView(perms, lp(MATCH, WRAP))
+        // la última captura o foto que la app vio (para saber si la detecta en cada app)
+        val lastP = Prefs.sp.getString("tmp_last", "") ?: ""
+        if (lastP.isNotEmpty()) {
+            val ago = (System.currentTimeMillis() - Prefs.sp.getLong("tmp_last_t", 0)) / 60_000
+            col.addView(a.label(L.t("Lo último que vi: ", "Last one I saw: ") + lastP.substringAfterLast('/') + "  ·  " +
+                (if (ago < 1) L.t("hace un momento", "just now") else if (ago < 60) L.t("hace $ago min", "$ago min ago") else L.t("hace ${ago / 60} h", "${ago / 60} h ago")), 12.5f, Pal.sub).apply { setPadding(6.dp, 10.dp, 6.dp, 0) }, lp(MATCH, WRAP))
+        }
 
         // qué tipos
         col.addView(sec(L.t("Preguntar por", "Ask for")))
@@ -490,6 +504,10 @@ class TempScreen(a: MainActivity) : Screen(a) {
         }
         row(TempMedia.canOverlay(a), L.t("Falta permiso para mostrar el panel encima de otras apps", "Missing permission to show the panel over other apps")) { try { a.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + a.packageName))) } catch (_: Exception) {} }
         row(Timers.canExact(a), L.t("Para que se borre a la hora exacta, permite \"Alarmas y recordatorios\"", "To delete at the exact time, allow \"Alarms & reminders\"")) { Timers.askExact(a) {} }
+        val nm = a.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        row(nm.areNotificationsEnabled(), L.t("Las notificaciones de Best Files están apagadas. En apps como Instagram se pregunta con una notificación.", "Best Files notifications are off. In apps like Instagram it asks with a notification.")) {
+            try { a.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, a.packageName)) } catch (_: Exception) {}
+        }
     }
 
     private fun paintList() {
