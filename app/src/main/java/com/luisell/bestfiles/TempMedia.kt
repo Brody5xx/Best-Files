@@ -62,6 +62,20 @@ object TempMedia {
     fun tempDir(video: Boolean) = File(Storage.root, if (video) "Movies/Temporales" else "Pictures/Temporales")
     private fun isTemp(f: File) = f.parentFile?.name == "Temporales"
 
+    /** De qué app es la captura, si el teléfono lo pone en el nombre (p. ej. Screenshot_20261217_205400_Instagram.jpg) */
+    fun appOf(path: String): String? {
+        val n = path.substringAfterLast('/').substringBeforeLast('.')
+        val last = n.substringAfterLast('_', "").substringAfterLast('-')
+        if (last.isEmpty() || last.all { it.isDigit() } || last.length < 3) return null
+        // "com.instagram.android" -> "instagram"
+        return last.lowercase().split('.').firstOrNull { it.isNotEmpty() && it !in setOf("com", "org", "net", "android", "app", "apps", "mobile", "lite") } ?: last.lowercase()
+    }
+    /** Apps que tapan los paneles flotantes de otras apps: ahí se pregunta con una notificación (que sí sale encima) */
+    private val hiders: MutableSet<String> get() = HashSet(Prefs.sp.getStringSet("tmp_hiders", setOf("instagram")) ?: setOf("instagram"))
+    fun hides(app: String?) = app != null && app in hiders
+    fun learnHides(app: String?) { if (app != null) Prefs.sp.edit().putStringSet("tmp_hiders", hiders.apply { add(app) }).apply() }
+    fun notiId(path: String) = 7900 + (path.hashCode() and 0xFF)
+
     fun classify(path: String, video: Boolean): Type? {
         val p = path.lowercase(); val n = p.substringAfterLast('/')
         val screen = p.contains("/screenshots/") || n.startsWith("screenshot") || n.startsWith("captura")
@@ -163,8 +177,12 @@ class TempReceiver : BroadcastReceiver() {
             "storage" -> { val p = goAsync(); Thread { try { Prefs.init(c.applicationContext); StorageAlert.check(c); Trash.remind(c); Trash.purgeOld() } finally { p.finish() } }.start() }
             "expire" -> { val p = goAsync(); Thread { try { TempMedia.expire(c) } finally { p.finish() } }.start() }
             Intent.ACTION_BOOT_COMPLETED, "android.intent.action.MY_PACKAGE_REPLACED" -> { TempMedia.schedule(c); TempMedia.start(c); StorageAlert.schedule(c) }
-            "keep" -> { TempMedia.keepFor(c, i.getStringExtra("path") ?: return, i.getIntExtra("min", 0), TempMedia.Type.values().firstOrNull { it.key == i.getStringExtra("type") } ?: TempMedia.Type.SHOT)
-                (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(i.getIntExtra("noti", 0)) }
+            "keep" -> { val path = i.getStringExtra("path") ?: return
+                TempMedia.keepFor(c, path, i.getIntExtra("min", 0), TempMedia.Type.values().firstOrNull { it.key == i.getStringExtra("type") } ?: TempMedia.Type.SHOT)
+                (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(i.getIntExtra("noti", 0))
+                // si contestaste aquí, el panel no se vio en esa app: la próxima vez se pregunta directo con la notificación
+                if (i.getBooleanExtra("late", false)) TempMedia.learnHides(TempMedia.appOf(path))
+                MediaWatchService.inst?.answered(path) }
         }
     }
 }
@@ -176,6 +194,10 @@ class MediaWatchService : Service() {
     private val seen = LinkedHashSet<Long>()
     private var panel: View? = null
     private val queue = ArrayDeque<Pair<File, TempMedia.Type>>()
+    private var panelPath = ""
+    companion object { @Volatile var inst: MediaWatchService? = null }
+    /** Se contestó desde la notificación: se quita el panel si sigue puesto */
+    fun answered(path: String) = h.post { if (panelPath == path) { val p = panel; panel = null; panelPath = ""; try { if (p != null) (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(p) } catch (_: Exception) {}; showNext() } }
     private val observer = object : ContentObserver(h) { override fun onChange(selfChange: Boolean) { h.removeCallbacks(check); h.postDelayed(check, 900) } }
     private val check = Runnable { Thread { if (TempMedia.enabled) scan() }.start() }
     // descargas: se espera un poco a que el archivo termine de bajar
@@ -188,6 +210,7 @@ class MediaWatchService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        inst = this
         Prefs.init(applicationContext); L.update(); Pal.update(this); History.init(applicationContext)
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("watch", L.t("Archivos temporales", "Temporary files"), NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
@@ -219,12 +242,14 @@ class MediaWatchService : Service() {
         try { contentResolver.unregisterContentObserver(observer); contentResolver.unregisterContentObserver(filesObserver) } catch (_: Exception) {}
         try { dlWatcher.stopWatching() } catch (_: Exception) {}
         hidePanel()
+        if (inst === this) inst = null
         super.onDestroy()
     }
 
     /** Busca lo nuevo desde la última vez */
     @Synchronized private fun scan() {
         val found = ArrayList<Pair<File, TempMedia.Type>>()
+        var retry = false
         for ((uri, video) in listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI to false, MediaStore.Video.Media.EXTERNAL_CONTENT_URI to true)) {
             val proj = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.SIZE)
             var sel = "${MediaStore.MediaColumns.DATE_ADDED} >= ?"
@@ -235,7 +260,7 @@ class MediaWatchService : Service() {
                         val id = c.getLong(0) * (if (video) -1 else 1)
                         if (!seen.add(id)) continue
                         val p = c.getString(1) ?: continue
-                        if (c.getLong(3) <= 0) { seen.remove(id); continue }    // todavía se está guardando
+                        if (c.getLong(3) <= 0 && File(p).length() <= 0) { seen.remove(id); retry = true; continue }    // todavía se está guardando: se mira otra vez en un momento
                         if (p.contains("/.") || p.contains(" (720p)") || p.contains("(reducida)") || p.contains("/Temporales/")) continue
                         val t = TempMedia.classify(p, video) ?: continue
                         if (t.on) found.add(File(p) to t)
@@ -244,6 +269,7 @@ class MediaWatchService : Service() {
             } catch (_: Exception) {}
         }
         while (seen.size > 500) seen.remove(seen.first())
+        if (retry) { h.removeCallbacks(check); h.postDelayed(check, 2500) }
         // si llegan muchas de WhatsApp de golpe es la descarga automática de un chat, no algo que tú guardaste: no se pregunta
         if (found.count { it.second == TempMedia.Type.WA } >= 3) found.removeAll { it.second == TempMedia.Type.WA }
         if (found.isNotEmpty()) h.post { found.forEach { queue.add(it) }; if (panel == null) showNext() }
@@ -252,17 +278,17 @@ class MediaWatchService : Service() {
     private fun showNext() {
         val (f, t) = queue.removeFirstOrNull() ?: return
         if (!f.exists()) { showNext(); return }
-        if (!TempMedia.canOverlay(this)) { notifyAsk(f, t); showNext(); return }
+        if (!TempMedia.canOverlay(this) || TempMedia.hides(TempMedia.appOf(f.absolutePath))) { notifyAsk(f, t); showNext(); return }
         showPanel(f, t)
     }
 
     /** Si no hay permiso para el panel, pregunta con una notificación */
-    private fun notifyAsk(f: File, t: TempMedia.Type) {
+    private fun notifyAsk(f: File, t: TempMedia.Type, late: Boolean = false) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("tempask", L.t("¿Cuánto tiempo guardarlo?", "How long to keep it?"), NotificationManager.IMPORTANCE_HIGH))
-        val id = 7900 + (f.absolutePath.hashCode() and 0xFF)
+        val id = TempMedia.notiId(f.absolutePath)
         fun act(min: Int, label: String) = Notification.Action.Builder(null, label, PendingIntent.getBroadcast(this, id * 10 + min.coerceAtMost(9), Intent(this, TempReceiver::class.java).setAction("keep")
-            .putExtra("path", f.absolutePath).putExtra("min", min).putExtra("type", t.key).putExtra("noti", id), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build()
+            .putExtra("path", f.absolutePath).putExtra("min", min).putExtra("type", t.key).putExtra("noti", id).putExtra("late", late), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build()
         val n = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "tempask") else @Suppress("DEPRECATION") Notification.Builder(this))
             .setSmallIcon(R.drawable.ic_note).setContentTitle(t.title + ": " + (if (t == TempMedia.Type.VIDEO) L.t("¿cuánto tiempo lo guardo?", "how long should I keep it?") else L.t("¿cuánto tiempo la guardo?", "how long should I keep it?"))).setContentText(f.name).setAutoCancel(true)
             .addAction(act(10, "10 min")).addAction(act(60, L.t("1 hora", "1 hour"))).addAction(act(60 * 24, L.t("1 día", "1 day"))).build()
@@ -274,6 +300,7 @@ class MediaWatchService : Service() {
     /** El panel que sale encima de todo */
     private fun showPanel(f: File, t: TempMedia.Type) {
         Pal.update(this)
+        var touched = false
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val c = this
         val card = vbox().apply { background = round(Pal.card, 26f); setPadding(18.dp, 16.dp, 18.dp, 14.dp); elevation = 16f.dp }
@@ -298,6 +325,8 @@ class MediaWatchService : Service() {
         val chips = FlowBox(c)
         val result = label("", 14f, Pal.accent, true).apply { visibility = View.GONE; gravity = Gravity.CENTER }
         fun done(msg: String) {
+            touched = true
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(TempMedia.notiId(f.absolutePath))
             chips.visibility = View.GONE; bar.animate().cancel(); bar.visibility = View.GONE
             result.text = msg; result.visibility = View.VISIBLE; result.alpha = 0f; result.animate().alpha(1f).setDuration(200).start()
             card.postDelayed({ dismiss(card) }, 1300)
@@ -320,7 +349,7 @@ class MediaWatchService : Service() {
             setOnClickListener { TempMedia.Type.WA.on = false; queue.removeAll { it.second == TempMedia.Type.WA }; done(L.t("Ya no preguntaré por WhatsApp", "I won't ask for WhatsApp anymore")) }
         }, lp(WRAP, WRAP).m(t = 4.dp))
         card.addView(result, lp(MATCH, WRAP).m(t = 12.dp, b = 4.dp))
-        close.setOnClickListener { dismiss(card) }
+        close.setOnClickListener { touched = true; dismiss(card) }
 
         val root = FrameLayout(c).apply { setPadding(12.dp, 0, 12.dp, 18.dp) }
         root.addView(card, FrameLayout.LayoutParams(MATCH, WRAP))
@@ -328,7 +357,7 @@ class MediaWatchService : Service() {
         var y0 = 0f
         card.setOnTouchListener { v, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> y0 = e.rawY
+                MotionEvent.ACTION_DOWN -> { y0 = e.rawY; touched = true }
                 MotionEvent.ACTION_MOVE -> v.translationY = (e.rawY - y0).coerceAtLeast(0f)
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (v.translationY > 70.dp) dismiss(card) else v.animate().translationY(0f).setDuration(150).start()
             }
@@ -337,18 +366,24 @@ class MediaWatchService : Service() {
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
         val p = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT, type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.BOTTOM }
-        try { wm.addView(root, p); panel = root } catch (_: Exception) { notifyAsk(f, t); showNext(); return }
+        try { wm.addView(root, p); panel = root; panelPath = f.absolutePath } catch (_: Exception) { notifyAsk(f, t); showNext(); return }
         card.translationY = 300f.dp; card.alpha = 0f
         card.animate().translationY(0f).alpha(1f).setDuration(320).setInterpolator(DecelerateInterpolator(2f)).start()
         // si no eliges nada en 15 segundos, se guarda normal (no se borra)
-        bar.animate().scaleX(0f).setDuration(15_000).setInterpolator(null).withEndAction { if (panel === root && chips.visibility == View.VISIBLE) dismiss(card) }.start()
+        // si no lo tocas, puede ser que la app de enfrente (p. ej. Instagram) haya tapado el panel: queda la pregunta en una notificación
+        bar.animate().scaleX(0f).setDuration(15_000).setInterpolator(null).withEndAction {
+            if (panel === root && chips.visibility == View.VISIBLE) {
+                if (!touched && f.exists() && TempMedia.all().none { it.path == f.absolutePath }) notifyAsk(f, t, late = true)
+                dismiss(card)
+            }
+        }.start()
     }
 
     private fun dismiss(card: View) {
         val root = panel ?: return
         card.animate().translationY(card.height + 40f.dp).alpha(0f).setDuration(220).withEndAction {
             try { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(root) } catch (_: Exception) {}
-            if (panel === root) panel = null
+            if (panel === root) { panel = null; panelPath = "" }
             showNext()
         }.start()
     }
