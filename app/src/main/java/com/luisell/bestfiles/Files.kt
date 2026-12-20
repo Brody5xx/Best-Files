@@ -552,6 +552,10 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
         openFile(it)
     }
 
+    /** Abrir un archivo que mandó otra app, igual que si lo tocaras aquí (dest = dónde extraer si es una copia temporal) */
+    fun openOutside(f: File, dest: File? = null) { extractDest = dest; openFile(FItem(f)) }
+    private var extractDest: File? = null
+
     private fun openFile(it: FItem) {
         when (it.kind) {
             Kind.LOCKED -> decryptDialog(listOf(it.file))
@@ -561,7 +565,7 @@ class FilesScreen(a: MainActivity, val mode: Mode, val dual: Boolean = false) : 
             Kind.DOC, Kind.BOOK -> if (DocView.canOpen(it.name)) ViewerActivity.open(a, it.file) else Open.with(a, it.file)
             Kind.ZIP -> if (Extract.canExtract(it.name)) Dlg(ctx).title(it.name).message(fmtSize(it.size))
                 .apply { if (extOf(it.name) == "zip") option("eye", L.t("Ver contenido", "View contents")) { a.push(ZipScreen(a, it.file)) } }
-                .option("extract", L.t("Extraer aquí", "Extract here")) { extract(it.file) }
+                .option("extract", if (extractDest != null) L.t("Extraer en Descargas", "Extract to Downloads") else L.t("Extraer aquí", "Extract here")) { extract(it.file, extractDest) }
                 .option("open", L.t("Abrir con otra app", "Open with another app")) { Open.with(a, it.file, true) }
                 .show() else Open.with(a, it.file, true)
             Kind.APK -> PhoneInstall.install(a, it.file)

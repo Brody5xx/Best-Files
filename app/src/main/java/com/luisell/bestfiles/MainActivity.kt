@@ -171,8 +171,14 @@ class MainActivity : Activity() {
             if (!f.exists()) toast(L.t("Ese archivo ya no existe", "That file no longer exists"))
             else {
                 // desde otra app o un aviso: primero la carpeta, así al volver estás donde está el archivo
-                if (intent.getBooleanExtra("reveal", false) && !f.isDirectory) f.parentFile?.let { d -> if (d.isDirectory) push(FilesScreen(this, Mode.Folder(d)), false) }
-                Open.smart(this, f)
+                val reveal = intent.getBooleanExtra("reveal", false)
+                if (reveal && !f.isDirectory) f.parentFile?.let { d -> if (d.isDirectory) push(FilesScreen(this, Mode.Folder(d)), false) }
+                // comprimidos (zip, rar, 7z...): el mismo menú que dentro de la app, en vez de mandarlo a otra app
+                if (!f.isDirectory && kindOf(f.name, false) == Kind.ZIP) {
+                    val fs = (stack.lastOrNull() as? FilesScreen)?.takeIf { reveal } ?: FilesScreen(this, Mode.Folder(Sorter.downloads)).also { push(it, false) }
+                    // si es una copia (p. ej. desde Drive), se extrae en Descargas
+                    fs.view.post { fs.openOutside(f, if (reveal) null else Sorter.downloads) }
+                } else Open.smart(this, f)
             }
         } }
         if (intent?.getBooleanExtra("temp", false) == true && hasAccess() && stack.lastOrNull() !is TempScreen) push(TempScreen(this))
