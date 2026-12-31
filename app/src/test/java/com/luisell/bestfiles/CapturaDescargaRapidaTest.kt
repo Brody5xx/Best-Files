@@ -32,6 +32,7 @@ class CapturaDescargaRapidaTest {
         val r = FastDl.Job("b2", "http://127.0.0.1:8765/archivo"); synchronized(FastDl) { FastDl.jobs.add(0, r) }
         val th = Thread { FastDl.run(ctx, r) }.apply { start() }
         Thread.sleep(700)
+        val pg = FastDl.Job("c3", "http://127.0.0.1:8765/pagina"); FastDl.run(ctx, pg); pg.pageShown = true; synchronized(FastDl) { FastDl.jobs.add(0, pg) }
         val sc = FastDlScreen(act); act.push(sc, false)
         repeat(4) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300)) }
         val v = sc.view

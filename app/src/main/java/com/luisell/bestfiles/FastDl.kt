@@ -62,6 +62,10 @@ object FastDl {
 
     class Job(val id: String, var url: String) {
         var name = ""; var size = -1L; var ranges = false
+        /** Lo que la página usó al descargar (para sitios que piden iniciar sesión o que arman el enlace) */
+        var cookie = ""; var referer = ""; var ua = ""
+        /** El enlace era una página: hay que abrirla y tocar su botón de descarga */
+        var page = false; var pageShown = false
         @Volatile var st = St.WAIT
         var err = ""; var path = ""; var conns = FastDl.conns
         val chunks = ArrayList<Chunk>()
@@ -88,6 +92,7 @@ object FastDl {
                 val o = arr.getJSONObject(i)
                 val j = Job(o.getString("id"), o.getString("url"))
                 j.name = o.optString("name"); j.size = o.optLong("size", -1); j.ranges = o.optBoolean("ranges")
+                j.cookie = o.optString("ck"); j.referer = o.optString("ref"); j.ua = o.optString("ua"); j.page = o.optBoolean("page"); j.pageShown = true
                 j.st = St.valueOf(o.optString("st", "PAUSE")); j.err = o.optString("err"); j.path = o.optString("path")
                 j.conns = o.optInt("conns", 16); j.added = o.optLong("added"); j.finished = o.optLong("fin")
                 j.got.set(o.optLong("got"))
@@ -103,7 +108,7 @@ object FastDl {
     @Synchronized fun save() {
         val arr = JSONArray()
         for (j in jobs) {
-            val o = JSONObject().put("id", j.id).put("url", j.url).put("name", j.name).put("size", j.size).put("ranges", j.ranges)
+            val o = JSONObject().put("id", j.id).put("url", j.url).put("name", j.name).put("size", j.size).put("ranges", j.ranges).put("ck", j.cookie).put("ref", j.referer).put("ua", j.ua).put("page", j.page)
                 .put("st", j.st.name).put("err", j.err).put("path", j.path).put("conns", j.conns).put("added", j.added).put("fin", j.finished).put("got", j.got.get())
             if (j.st != St.DONE) { val cs = JSONArray(); synchronized(j) { j.chunks.toList() }.forEach { cs.put(JSONArray().put(it.start).put(it.end).put(it.pos)) }; o.put("ch", cs) }
             arr.put(o)
@@ -120,10 +125,11 @@ object FastDl {
     }
 
     /** Agregar y empezar */
-    fun add(c: Context, url: String): Job {
+    fun add(c: Context, url: String, cookie: String = "", referer: String = "", ua: String = "", name: String? = null, size: Long = -1): Job {
         load()
         val j = Job(System.currentTimeMillis().toString(36) + (100..999).random(), url)
-        j.name = guessName(url, null, null)
+        j.cookie = cookie; j.referer = referer; j.ua = ua
+        j.name = name?.takeIf { it.isNotBlank() } ?: guessName(url, null, null)
         synchronized(this) { jobs.add(0, j) }
         save(); start(c, j)
         return j
@@ -150,14 +156,16 @@ object FastDl {
 
     // ---------------- el motor ----------------
 
-    private fun open(url: String, range: String?, method: String = "GET"): HttpURLConnection {
+    private fun open(j: Job, url: String, range: String?, method: String = "GET"): HttpURLConnection {
         var u = url
         repeat(8) {
             val c = URL(u).openConnection() as HttpURLConnection
             c.instanceFollowRedirects = false
             c.connectTimeout = 15_000; c.readTimeout = 25_000
             c.requestMethod = method
-            c.setRequestProperty("User-Agent", UA)
+            c.setRequestProperty("User-Agent", j.ua.ifEmpty { UA })
+            if (j.cookie.isNotEmpty()) c.setRequestProperty("Cookie", j.cookie)
+            if (j.referer.isNotEmpty()) c.setRequestProperty("Referer", j.referer)
             c.setRequestProperty("Accept", "*/*")
             c.setRequestProperty("Accept-Encoding", "identity")
             if (range != null) c.setRequestProperty("Range", range)
@@ -173,7 +181,7 @@ object FastDl {
 
     /** Pregunta al servidor el tamaño, el nombre y si acepta pedazos */
     private fun probe(j: Job) {
-        val c = open(j.url, "bytes=0-0")
+        val c = open(j, j.url, "bytes=0-0")
         try {
             val code = c.responseCode
             if (code >= 400) throw Fatal(when (code) {
@@ -184,8 +192,8 @@ object FastDl {
             j.url = c.url.toString()
             val type = c.contentType?.substringBefore(';')?.trim()?.lowercase()
             val disp = c.getHeaderField("Content-Disposition")
-            if (type == "text/html" && disp == null) throw Fatal(L.t("Ese enlace es una página, no un archivo. En Chrome mantén presionado el botón de descarga y copia ese enlace.",
-                "That link is a page, not a file. In Chrome, long-press the download button and copy that link."))
+            if (type == "text/html" && disp == null) { j.page = true; j.name = L.t("Página de ", "Page on ") + (try { URL(j.url).host.let { h -> if (h.all { it.isDigit() || it == '.' }) h else h.removePrefix("www.").split('.').takeLast(2).joinToString(".") } } catch (_: Exception) { "descarga" }); throw Fatal(L.t("Este enlace es la página de descarga, no el archivo. Ábrela aquí y toca su botón de descargar.",
+                "This link is the download page, not the file. Open it here and tap its download button.")) }
             j.name = guessName(j.url, disp, type)
             if (code == 206) {
                 val total = c.getHeaderField("Content-Range")?.substringAfter('/')?.trim()?.toLongOrNull() ?: -1
@@ -270,7 +278,7 @@ object FastDl {
                         val ch = synchronized(j) { j.chunks.firstOrNull { !it.done && !it.busy }?.also { it.busy = true } } ?: splitBiggest(j) ?: break
                         synchronized(j) { j.active++ }
                         try {
-                            val con = open(j.url, "bytes=${ch.start + ch.pos}-${ch.end}")
+                            val con = open(j, j.url, "bytes=${ch.start + ch.pos}-${ch.end}")
                             try {
                                 if (con.responseCode != 206) throw Exception(L.t("El servidor respondió ", "The server answered ") + con.responseCode)
                                 con.inputStream.use { inp ->
@@ -318,7 +326,7 @@ object FastDl {
     private fun single(c: Context, j: Job) {
         val bytes = AtomicLong(0)
         val from = if (j.part.exists()) j.part.length() else 0L
-        val con = open(j.url, if (from > 0) "bytes=$from-" else null)
+        val con = open(j, j.url, if (from > 0) "bytes=$from-" else null)
         try {
             if (con.responseCode >= 400) throw Exception(L.t("El servidor respondió ", "The server answered ") + con.responseCode)
             val append = from > 0 && con.responseCode == 206
@@ -508,7 +516,13 @@ class FastDlScreen(a: MainActivity) : Screen(a) {
     private val field: EditText
     private val clipRow = a.hbox()
     private var lastSeenClip = Prefs.sp.getString("fdl_clip", "") ?: ""
-    private val loop: Runnable = object : Runnable { override fun run() { cards.values.forEach { it.update() }; h.postDelayed(this, 500) } }
+    private val loop: Runnable = object : Runnable { override fun run() {
+        cards.values.forEach { it.update() }
+        // si el enlace era la página de descarga, se abre sola para que toques su botón
+        val pg = synchronized(FastDl) { FastDl.jobs.firstOrNull { it.page && !it.pageShown && it.st == FastDl.St.ERROR && System.currentTimeMillis() - it.added < 120_000 } }
+        if (pg != null && a.stack.lastOrNull() === this@FastDlScreen) { pg.pageShown = true; a.push(FastDlBrowser(a, pg)) }
+        h.postDelayed(this, 500)
+    } }
 
     private inner class Card(val j: FastDl.Job) {
         val root = a.vbox().apply { background = round(Pal.card, 22f); setPadding(18.dp, 16.dp, 18.dp, 14.dp) }
@@ -516,6 +530,8 @@ class FastDlScreen(a: MainActivity) : Screen(a) {
         val pct = a.label("", 30f, Pal.text, true)
         val info = a.label("", 13f, Pal.sub)
         val map = ChunkMap(a)
+        val msg = a.label("", 14f, Pal.danger).apply { setLineSpacing(0f, 1.2f) }
+        val nums = a.hbox().apply { gravity = Gravity.BOTTOM }
         val stats = a.hbox()
         val sSpeed = stat(L.t("Velocidad", "Speed")); val sLeft = stat(L.t("Falta", "Left")); val sConn = stat(L.t("Conexiones", "Connections"))
         val btns = a.hbox().apply { gravity = Gravity.END }
@@ -526,9 +542,9 @@ class FastDlScreen(a: MainActivity) : Screen(a) {
         }
         init {
             root.addView(name, lp(MATCH, WRAP))
-            val row = a.hbox().apply { gravity = Gravity.BOTTOM }
-            row.addView(pct); row.addView(info, lp(0, WRAP, 1f).m(l = 10.dp, b = 5.dp))
-            root.addView(row, lp(MATCH, WRAP).m(t = 4.dp))
+            nums.addView(pct); nums.addView(info, lp(0, WRAP, 1f).m(l = 10.dp, b = 5.dp))
+            root.addView(nums, lp(MATCH, WRAP).m(t = 4.dp))
+            root.addView(msg, lp(MATCH, WRAP).m(t = 8.dp))
             root.addView(map, lp(MATCH, 12.dp).m(t = 8.dp))
             root.addView(stats, lp(MATCH, WRAP).m(t = 12.dp))
             root.addView(btns, lp(MATCH, WRAP).m(t = 10.dp))
@@ -551,7 +567,12 @@ class FastDlScreen(a: MainActivity) : Screen(a) {
                 FastDl.St.RUN -> if (j.waitingNet) L.t("Sin internet: sigue sola cuando vuelva", "No internet: it continues when it's back")
                     else if (j.size > 0) fmtSize(done) + " / " + fmtSize(j.size) else L.t("Bajando...", "Downloading...")
             }
-            info.setTextColor(if (j.st == FastDl.St.ERROR) Pal.danger else Pal.sub)
+            info.setTextColor(Pal.sub)
+            val err = j.st == FastDl.St.ERROR
+            nums.visibility = if (err) View.GONE else View.VISIBLE
+            map.visibility = if (err) View.GONE else View.VISIBLE
+            msg.visibility = if (err) View.VISIBLE else View.GONE
+            msg.text = j.err; msg.setTextColor(if (j.page) Pal.text else Pal.danger)
             val run = j.st == FastDl.St.RUN
             stats.visibility = if (j.st == FastDl.St.DONE || j.st == FastDl.St.ERROR) View.GONE else View.VISIBLE
             sSpeed.text = if (run) fmtSize(j.speed) + "/s" else "--"
@@ -562,7 +583,14 @@ class FastDlScreen(a: MainActivity) : Screen(a) {
                 btns.removeAllViews()
                 when (j.st) {
                     FastDl.St.RUN, FastDl.St.WAIT -> btns.addView(btn(L.t("Pausar", "Pause"), Pal.text) { FastDl.pause(j) })
-                    FastDl.St.PAUSE, FastDl.St.ERROR -> {
+                    FastDl.St.ERROR -> if (j.page) {
+                        btns.addView(btn(L.t("Quitar", "Remove"), Pal.sub) { FastDl.remove(j, false) }, lp(WRAP, WRAP).m(r = 8.dp))
+                        btns.addView(btn(L.t("Abrir la página", "Open the page"), Pal.accent, true) { a.push(FastDlBrowser(a, j)) })
+                    } else {
+                        btns.addView(btn(L.t("Quitar", "Remove"), Pal.sub) { FastDl.remove(j, false) }, lp(WRAP, WRAP).m(r = 8.dp))
+                        btns.addView(btn(L.t("Intentar otra vez", "Try again"), Pal.accent, true) { if (j.chunks.none { it.pos > 0 }) { j.chunks.clear(); j.got.set(0) }; FastDl.start(a, j) })
+                    }
+                    FastDl.St.PAUSE -> {
                         btns.addView(btn(L.t("Quitar", "Remove"), Pal.sub) { FastDl.remove(j, false) }, lp(WRAP, WRAP).m(r = 8.dp))
                         btns.addView(btn(if (j.st == FastDl.St.ERROR) L.t("Intentar otra vez", "Try again") else L.t("Seguir", "Resume"), Pal.accent, true) {
                             if (j.st == FastDl.St.ERROR && j.chunks.none { it.pos > 0 }) { j.chunks.clear(); j.got.set(0) }
@@ -697,4 +725,88 @@ class FastDlScreen(a: MainActivity) : Screen(a) {
     override fun resume() { showClip(); rebuild() }
     override fun back(): Boolean { closed(); return false }
     override fun closed() { h.removeCallbacks(loop); if (FastDl.onChange != null) FastDl.onChange = null }
+}
+
+/** La página de descarga abierta dentro de Best Files: tocas su botón de descargar y la descarga rápida atrapa el enlace real */
+class FastDlBrowser(a: MainActivity, private val job: FastDl.Job) : Screen(a) {
+    override val view = FrameLayout(a)
+    private val web = android.webkit.WebView(a)
+    private val sub = a.label("", 12.5f, Pal.sub, lines = 1)
+    private val prog = View(a).apply { setBackgroundColor(Pal.accent); pivotX = 0f; scaleX = 0f }
+    private var caught = false
+
+    init {
+        view.setBackgroundColor(Pal.bg)
+        val col = a.vbox()
+        val bar = a.hbox().apply { setPadding(6.dp, 6.dp, 10.dp, 6.dp); minimumHeight = 60.dp; gravity = Gravity.CENTER_VERTICAL }
+        bar.addView(a.iconBtn("close") { close() })
+        val tt = a.vbox()
+        tt.addView(a.label(L.t("Toca el botón de descargar", "Tap the download button"), 17f, Pal.text, true, 1))
+        tt.addView(sub)
+        bar.addView(tt, lp(0, WRAP, 1f).m(l = 4.dp))
+        bar.addView(a.iconBtn("refresh") { web.reload() })
+        col.addView(bar, lp(MATCH, WRAP))
+        col.addView(prog, lp(MATCH, 3.dp))
+        col.addView(web, lp(MATCH, 0, 1f))
+        view.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
+
+        android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+        web.settings.apply {
+            javaScriptEnabled = true; domStorageEnabled = true; loadWithOverviewMode = true; useWideViewPort = true
+            setSupportMultipleWindows(true); javaScriptCanOpenWindowsAutomatically = false; builtInZoomControls = true; displayZoomControls = false
+            mediaPlaybackRequiresUserGesture = true
+        }
+        web.webViewClient = object : android.webkit.WebViewClient() {
+            override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest): Boolean {
+                val u = r.url.toString()
+                return !(u.startsWith("http://") || u.startsWith("https://"))   // intent:, market:... no se abren
+            }
+            override fun onPageStarted(v: android.webkit.WebView, url: String?, f: android.graphics.Bitmap?) { sub.text = try { URL(url).host } catch (_: Exception) { url ?: "" } }
+        }
+        web.webChromeClient = object : android.webkit.WebChromeClient() {
+            override fun onProgressChanged(v: android.webkit.WebView, p: Int) { prog.animate().scaleX(p / 100f).setDuration(150).start(); prog.alpha = if (p >= 100) 0f else 1f }
+            // ventanas nuevas: solo si tocaste algo (los anuncios que se abren solos se bloquean)
+            override fun onCreateWindow(v: android.webkit.WebView, dialog: Boolean, gesture: Boolean, msg: android.os.Message): Boolean {
+                if (!gesture) return false
+                val tmp = android.webkit.WebView(a)
+                tmp.webViewClient = object : android.webkit.WebViewClient() {
+                    override fun shouldOverrideUrlLoading(t: android.webkit.WebView, r: android.webkit.WebResourceRequest): Boolean {
+                        val u = r.url.toString(); if (u.startsWith("http")) web.loadUrl(u); t.destroy(); return true
+                    }
+                }
+                tmp.setDownloadListener { u, ua, cd, mime, len -> caught(u, ua, cd, mime, len); tmp.destroy() }
+                (msg.obj as android.webkit.WebView.WebViewTransport).webView = tmp; msg.sendToTarget()
+                return true
+            }
+        }
+        web.setDownloadListener { u, ua, cd, mime, len -> caught(u, ua, cd, mime, len) }
+        web.loadUrl(job.url)
+        if (!Prefs.sp.getBoolean("fdl_pagetip", false)) {
+            Prefs.sp.edit().putBoolean("fdl_pagetip", true).apply()
+            Snack.show(view, L.t("Este enlace era la página. Toca su botón de descargar y Best Files lo baja rápido.", "This link was the page. Tap its download button and Best Files downloads it fast."))
+        }
+    }
+
+    private fun caught(url: String, ua: String?, disp: String?, mime: String?, len: Long) {
+        if (caught) return
+        if (!url.startsWith("http")) { a.toast(L.t("Esta página arma el archivo de otra forma. Bájalo con Chrome.", "This page builds the file another way. Download it with Chrome.")); return }
+        caught = true
+        val ck = android.webkit.CookieManager.getInstance().getCookie(url) ?: ""
+        val name = android.webkit.URLUtil.guessFileName(url, disp, mime)
+        Handler(Looper.getMainLooper()).post {
+            FastDl.remove(job, false)
+            FastDl.add(a, url, cookie = ck, referer = web.url ?: job.url, ua = ua ?: web.settings.userAgentString, name = FastDl.guessName(url, disp, mime).takeIf { it != L.t("descarga", "download") } ?: name, size = len)
+            a.toast(L.t("Descargando ", "Downloading ") + name)
+            close()
+        }
+    }
+
+    private var closing = false
+    private fun close() { closing = true; a.onBackPressed() }
+    override fun back(): Boolean {
+        if (!caught && !closing && web.canGoBack()) { web.goBack(); return true }
+        try { web.stopLoading(); web.destroy() } catch (_: Exception) {}
+        return false
+    }
 }
