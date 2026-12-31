@@ -65,6 +65,7 @@ object Sorter {
             if (f.renameTo(d)) moved.add(f to d)
         }
         if (moved.isNotEmpty()) {
+            FastDl.moved(moved)   // las descargas rápidas siguen sabiendo dónde quedó su archivo
             Ops.scan(c, moved.flatMap { listOf(it.first, it.second) })
             History.add(History.MOVE, moved, L.t("Descargas ordenadas", "Downloads sorted"))
         }

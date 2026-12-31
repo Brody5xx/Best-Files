@@ -152,6 +152,30 @@ object FastDl {
         save(); changed()
     }
 
+    /** El ordenador de descargas movió archivos: se actualiza dónde quedó cada descarga */
+    fun moved(list: List<Pair<File, File>>) {
+        load()
+        var any = false
+        synchronized(this) { for ((from, to) in list) jobs.filter { it.path == from.absolutePath }.forEach { it.path = to.absolutePath; any = true } }
+        if (any) { save(); changed() }
+    }
+
+    /** Dónde está ahora el archivo de una descarga (si lo movieron, se busca por nombre y tamaño) */
+    fun locate(j: Job): File? {
+        val f = File(j.path)
+        if (f.exists()) return f
+        val name = f.name; val size = if (j.size > 0) j.size else -1L
+        fun look(d: File, depth: Int): File? {
+            val kids = d.listFiles() ?: return null
+            kids.firstOrNull { it.isFile && it.name == name && (size < 0 || it.length() == size) }?.let { return it }
+            if (depth > 0) for (k in kids) if (k.isDirectory && !k.name.startsWith(".")) look(k, depth - 1)?.let { return it }
+            return null
+        }
+        val found = look(Sorter.downloads, 3) ?: look(Storage.root, 1)
+        if (found != null) { j.path = found.absolutePath; save() }
+        return found
+    }
+
     fun clearDone() { synchronized(this) { jobs.removeAll { it.st == St.DONE } }; save(); changed() }
 
     // ---------------- el motor ----------------
@@ -560,7 +584,7 @@ class FastDlScreen(a: MainActivity) : Screen(a) {
             val done = j.doneBytes()
             pct.text = when (j.st) { FastDl.St.DONE -> "100%"; else -> if (j.size > 0) "${(j.progress() * 1000).toInt() / 10f}%".replace(".0%", "%").let { if (L.es) it.replace('.', ',') else it } else fmtSize(done) }
             info.text = when (j.st) {
-                FastDl.St.DONE -> fmtSize(File(j.path).length().takeIf { it > 0 } ?: j.size) + "  ·  " + L.t("guardado en Descargas", "saved in Downloads")
+                FastDl.St.DONE -> fmtSize(File(j.path).length().takeIf { it > 0 } ?: j.size) + "  ·  " + File(j.path).parentFile.let { d -> if (d == null || d.absolutePath == Sorter.downloads.absolutePath) L.t("en Descargas", "in Downloads") else L.t("en ", "in ") + d.absolutePath.removePrefix(Storage.root.absolutePath + "/") }
                 FastDl.St.ERROR -> j.err
                 FastDl.St.PAUSE -> L.t("En pausa", "Paused") + if (j.size > 0) "  ·  " + fmtSize(done) + " / " + fmtSize(j.size) else ""
                 FastDl.St.WAIT -> L.t("Preparando...", "Getting ready...")
@@ -599,7 +623,7 @@ class FastDlScreen(a: MainActivity) : Screen(a) {
                     }
                     FastDl.St.DONE -> {
                         btns.addView(btn(L.t("Quitar de la lista", "Remove from list"), Pal.sub) { FastDl.remove(j, false) }, lp(WRAP, WRAP).m(r = 8.dp))
-                        btns.addView(btn(L.t("Abrir", "Open"), Pal.accent, true) { val f = File(j.path); if (f.exists()) Open.smart(a, f) else a.toast(L.t("Ese archivo ya no existe", "That file no longer exists")) })
+                        btns.addView(btn(L.t("Abrir", "Open"), Pal.accent, true) { val f = FastDl.locate(j); if (f != null) Open.smart(a, f) else a.toast(L.t("No encontré el archivo: lo borraron o lo movieron fuera de Descargas", "I couldn't find the file: it was deleted or moved out of Downloads")) })
                     }
                 }
             }
