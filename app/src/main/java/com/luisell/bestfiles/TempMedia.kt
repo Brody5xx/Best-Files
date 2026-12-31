@@ -156,7 +156,7 @@ object TempMedia {
     fun canOverlay(c: Context) = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(c)
 
     fun start(c: Context) {
-        if (!enabled && !Sorter.on && !DlNotify.on) return
+        if (!enabled && !Sorter.on && !DlNotify.on && !FastDl.catchOn) return
         val i = Intent(c, MediaWatchService::class.java)
         try { if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i) } catch (_: Exception) {}
     }
@@ -202,6 +202,10 @@ class MediaWatchService : Service() {
     private val check = Runnable { Thread { if (TempMedia.enabled) scan() }.start() }
     // descargas: se espera un poco a que el archivo termine de bajar
     private val sortCheck = Runnable { Thread { try { val moved = Sorter.auto(this); if (DlNotify.on) DlNotify.check(this, moved) } catch (_: Exception) {} }.start() }
+    // Descarga rápida: ver lo que empieza a bajar Chrome
+    private val chromeSeen = HashSet<Long>()
+    private val chromeCheck = Runnable { Thread { try { FastDlCatch.check(this, chromeSeen) } catch (_: Exception) {} }.start() }
+    private val chromeObs = object : ContentObserver(h) { override fun onChange(selfChange: Boolean) { h.removeCallbacks(chromeCheck); h.postDelayed(chromeCheck, 700) } }
     private val filesObserver = object : ContentObserver(h) { override fun onChange(selfChange: Boolean) { h.removeCallbacks(sortCheck); h.postDelayed(sortCheck, 5000) } }
     @Suppress("DEPRECATION")
     private val dlWatcher by lazy { object : android.os.FileObserver(Sorter.downloads.absolutePath, CLOSE_WRITE or MOVED_TO) { override fun onEvent(event: Int, path: String?) { h.removeCallbacks(sortCheck); h.postDelayed(sortCheck, 5000) } } }
@@ -219,6 +223,7 @@ class MediaWatchService : Service() {
             .setSmallIcon(R.drawable.ic_note).setContentTitle(when {
                 TempMedia.enabled && Sorter.on -> L.t("Atento a capturas, fotos y descargas", "Watching screenshots, photos and downloads")
                 Sorter.on -> L.t("Ordenando tus descargas", "Sorting your downloads")
+                !TempMedia.enabled && !DlNotify.on && FastDl.catchOn -> L.t("Atento a lo que baja Chrome", "Watching Chrome downloads")
                 !TempMedia.enabled -> L.t("Atento a tus descargas", "Watching your downloads")
                 else -> L.t("Atento a capturas, fotos y videos", "Watching screenshots, photos and videos") })
             .setContentText(if (TempMedia.enabled) L.t("Te pregunta cuánto tiempo guardarlos", "Asks how long to keep them") else if (Sorter.on) L.t("Cada descarga va a su carpeta", "Each download goes to its folder") else L.t("Te avisa cuando termina cada descarga", "Tells you when each download finishes")).setContentIntent(open).setOngoing(true).build()
@@ -229,6 +234,11 @@ class MediaWatchService : Service() {
         since = System.currentTimeMillis() / 1000 - 5
         contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
         contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
+        if (FastDl.catchOn && Build.VERSION.SDK_INT >= 29) {
+            try { contentResolver.registerContentObserver(MediaStore.Downloads.EXTERNAL_CONTENT_URI, true, chromeObs); h.postDelayed(chromeCheck, 2000) } catch (_: Exception) {}
+            // por si el teléfono no avisa con las descargas que todavía no terminan: se mira cada 4 segundos
+            h.postDelayed(object : Runnable { override fun run() { if (!FastDl.catchOn || inst !== this@MediaWatchService) return; h.post(chromeCheck); h.postDelayed(this, 4000) } }, 4000)
+        }
         if (Sorter.on || DlNotify.on) {
             contentResolver.registerContentObserver(MediaStore.Files.getContentUri("external"), true, filesObserver)
             try { dlWatcher.startWatching() } catch (_: Exception) {}
@@ -239,7 +249,7 @@ class MediaWatchService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
-        try { contentResolver.unregisterContentObserver(observer); contentResolver.unregisterContentObserver(filesObserver) } catch (_: Exception) {}
+        try { contentResolver.unregisterContentObserver(observer); contentResolver.unregisterContentObserver(filesObserver); contentResolver.unregisterContentObserver(chromeObs) } catch (_: Exception) {}
         try { dlWatcher.stopWatching() } catch (_: Exception) {}
         hidePanel()
         if (inst === this) inst = null

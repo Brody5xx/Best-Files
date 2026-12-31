@@ -97,6 +97,24 @@
             </intent-filter>
         </service>
         <service
+            android:name=".FastDlTile"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_download"
+            android:label="Descarga rápida"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <activity android:name=".FastDlClipActivity" android:exported="false" android:excludeFromRecents="true" android:noHistory="true"
+            android:taskAffinity="" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <receiver android:name=".FastDlAlarm" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <service
             android:name=".FindRemoteTile"
             android:exported="true"
             android:icon="@drawable/ic_tile_find"
