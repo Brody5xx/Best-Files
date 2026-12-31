@@ -140,7 +140,7 @@ class MainActivity : Activity() {
         setContentView(host)
         if (hasAccess()) start() else showWelcome()
         // abierto desde un acceso directo de la pantalla de inicio
-        if (hasAccess() && (intent?.getStringExtra("openPath") != null || intent?.getStringExtra("openDir") != null || intent?.getBooleanExtra("cleaner", false) == true || intent?.getBooleanExtra("trash", false) == true || intent?.getBooleanExtra("analyzer", false) == true || intent?.getBooleanExtra("findremote", false) == true || intent?.getBooleanExtra("tvremote", false) == true)) host.post { onNewIntent(intent) }
+        if (hasAccess() && (intent?.getStringExtra("openPath") != null || intent?.getStringExtra("openDir") != null || intent?.getBooleanExtra("cleaner", false) == true || intent?.getBooleanExtra("trash", false) == true || intent?.getBooleanExtra("analyzer", false) == true || intent?.getBooleanExtra("findremote", false) == true || intent?.getBooleanExtra("tvremote", false) == true || intent?.getBooleanExtra("fastdl", false) == true)) host.post { onNewIntent(intent) }
         // la bóveda se cierra sola al apagar la pantalla
         registerReceiver(screenOff, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
@@ -181,6 +181,7 @@ class MainActivity : Activity() {
                 } else Open.smart(this, f)
             }
         } }
+        if (intent?.getBooleanExtra("fastdl", false) == true) { intent.removeExtra("fastdl"); if (hasAccess() && stack.lastOrNull() !is FastDlScreen) push(FastDlScreen(this)) }
         if (intent?.getBooleanExtra("temp", false) == true && hasAccess() && stack.lastOrNull() !is TempScreen) push(TempScreen(this))
         if (intent?.getBooleanExtra("timers", false) == true && hasAccess() && stack.lastOrNull() !is TimersScreen) push(TimersScreen(this))
     }
@@ -398,6 +399,7 @@ class HomeScreen(a: MainActivity) : Screen(a) {
             tile("palette", 0xFFEC4899.toInt(), L.t("Por color", "By color"), a.label(L.t("Carpetas y archivos con color", "Folders and files with a color"), 11.5f, Pal.sub, lines = 2)) { Tags.browse(a) },
             tile("chat", 0xFF25D366.toInt(), L.t("Limpiar WhatsApp", "Clean WhatsApp"), a.label(L.t("Fotos, videos y audios viejos", "Old photos, videos and audio"), 11.5f, Pal.sub, lines = 2)) { a.push(WhatsAppScreen(a)) },
             tile("copies", 0xFF0D9488.toInt(), L.t("Comparar carpetas", "Compare folders"), a.label(L.t("Qué le falta a cada una", "What each one is missing"), 11.5f, Pal.sub, lines = 2)) { Compare.start(a) },
+            tile("download", 0xFF3D7BFF.toInt(), L.t("Descarga rápida", "Fast download"), a.label(L.t("Baja en muchos pedazos a la vez", "Downloads in many pieces at once"), 11.5f, Pal.sub, lines = 2)) { a.push(FastDlScreen(a)) },
             tile("dual", 0xFF14B8A6.toInt(), L.t("Doble panel", "Dual pane"), a.label(L.t("Dos carpetas a la vez", "Two folders at once"), 11.5f, Pal.sub, lines = 2)) { a.push(DualScreen(a, Storage.root, File(Storage.root, "Download").let { if (it.isDirectory) it else Storage.root })) },
         )
         grid3(tools)

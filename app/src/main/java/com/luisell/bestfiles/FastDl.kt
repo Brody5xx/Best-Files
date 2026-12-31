@@ -1,0 +1,700 @@
+package com.luisell.bestfiles
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.net.ConnectivityManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.webkit.MimeTypeMap
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.RandomAccessFile
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLDecoder
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Descarga rápida: baja un archivo en muchos pedazos a la vez (varias conexiones) y,
+ * si se corta el internet, sigue donde iba en vez de empezar de cero.
+ */
+object FastDl {
+    const val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    val CONNS = intArrayOf(4, 8, 16, 32)
+    var conns: Int
+        get() = Prefs.sp.getInt("fdl_conns", 16)
+        set(v) { Prefs.sp.edit().putInt("fdl_conns", v).apply() }
+
+    enum class St { WAIT, RUN, PAUSE, DONE, ERROR }
+    /** Un error que no se arregla esperando (enlace malo, página en vez de archivo...) */
+    class Fatal(m: String) : Exception(m)
+
+    /** Un pedazo del archivo: de start a end (incluido); pos = cuánto ya bajó */
+    class Chunk(val start: Long, @Volatile var end: Long, @Volatile var pos: Long) {
+        @Volatile var busy = false
+        val left get() = end - (start + pos) + 1
+        val done get() = start + pos > end
+    }
+
+    class Job(val id: String, var url: String) {
+        var name = ""; var size = -1L; var ranges = false
+        @Volatile var st = St.WAIT
+        var err = ""; var path = ""; var conns = FastDl.conns
+        val chunks = ArrayList<Chunk>()
+        val got = AtomicLong(0)            // bytes bajados (para un solo pedazo sin tamaño conocido)
+        @Volatile var active = 0           // conexiones trabajando ahora
+        @Volatile var speed = 0L           // bytes por segundo
+        var added = System.currentTimeMillis(); var finished = 0L
+        @Volatile var waitingNet = false
+        @Volatile var stop = false
+        val part get() = File(Sorter.downloads, ".$id.part")
+        fun doneBytes(): Long = synchronized(this) { if (chunks.isEmpty()) got.get() else chunks.sumOf { minOf(it.pos, it.end - it.start + 1) } }
+        fun progress(): Float = if (st == St.DONE) 1f else if (size > 0) (doneBytes().toFloat() / size).coerceIn(0f, 1f) else 0f
+    }
+
+    val jobs = ArrayList<Job>()
+    private var loaded = false
+    @Volatile var onChange: (() -> Unit)? = null
+
+    @Synchronized fun load() {
+        if (loaded) return; loaded = true
+        try {
+            val arr = JSONArray(Prefs.sp.getString("fdl_jobs", "[]"))
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val j = Job(o.getString("id"), o.getString("url"))
+                j.name = o.optString("name"); j.size = o.optLong("size", -1); j.ranges = o.optBoolean("ranges")
+                j.st = St.valueOf(o.optString("st", "PAUSE")); j.err = o.optString("err"); j.path = o.optString("path")
+                j.conns = o.optInt("conns", 16); j.added = o.optLong("added"); j.finished = o.optLong("fin")
+                j.got.set(o.optLong("got"))
+                val cs = o.optJSONArray("ch")
+                if (cs != null) for (k in 0 until cs.length()) { val c = cs.getJSONArray(k); j.chunks += Chunk(c.getLong(0), c.getLong(1), c.getLong(2)) }
+                // lo que estaba bajando cuando se cerró la app queda en pausa (se sigue con un toque, o solo si el servicio vuelve)
+                if (j.st == St.RUN || j.st == St.WAIT) j.st = St.PAUSE
+                jobs += j
+            }
+        } catch (_: Exception) {}
+    }
+
+    @Synchronized fun save() {
+        val arr = JSONArray()
+        for (j in jobs) {
+            val o = JSONObject().put("id", j.id).put("url", j.url).put("name", j.name).put("size", j.size).put("ranges", j.ranges)
+                .put("st", j.st.name).put("err", j.err).put("path", j.path).put("conns", j.conns).put("added", j.added).put("fin", j.finished).put("got", j.got.get())
+            if (j.st != St.DONE) { val cs = JSONArray(); synchronized(j) { j.chunks.toList() }.forEach { cs.put(JSONArray().put(it.start).put(it.end).put(it.pos)) }; o.put("ch", cs) }
+            arr.put(o)
+        }
+        Prefs.sp.edit().putString("fdl_jobs", arr.toString()).apply()
+    }
+
+    fun changed() { Handler(Looper.getMainLooper()).post { onChange?.invoke() } }
+
+    /** Saca el enlace de un texto compartido o copiado */
+    fun findUrl(text: CharSequence?): String? {
+        if (text == null) return null
+        return Regex("https?://[^\\s\"'<>]+", RegexOption.IGNORE_CASE).find(text)?.value?.trimEnd('.', ',', ')', ']', ';')
+    }
+
+    /** Agregar y empezar */
+    fun add(c: Context, url: String): Job {
+        load()
+        val j = Job(System.currentTimeMillis().toString(36) + (100..999).random(), url)
+        j.name = guessName(url, null, null)
+        synchronized(this) { jobs.add(0, j) }
+        save(); start(c, j)
+        return j
+    }
+
+    fun start(c: Context, j: Job) {
+        if (j.st == St.RUN || j.st == St.DONE) return
+        j.st = St.WAIT; j.err = ""; j.stop = false
+        save(); changed()
+        FastDlService.go(c)
+    }
+
+    fun pause(j: Job) { if (j.st == St.RUN || j.st == St.WAIT) { j.stop = true; j.st = St.PAUSE; j.active = 0; j.speed = 0; save(); changed() } }
+
+    fun remove(j: Job, deleteFile: Boolean) {
+        j.stop = true
+        synchronized(this) { jobs.remove(j) }
+        try { j.part.delete() } catch (_: Exception) {}
+        if (deleteFile && j.path.isNotEmpty()) try { File(j.path).delete() } catch (_: Exception) {}
+        save(); changed()
+    }
+
+    fun clearDone() { synchronized(this) { jobs.removeAll { it.st == St.DONE } }; save(); changed() }
+
+    // ---------------- el motor ----------------
+
+    private fun open(url: String, range: String?, method: String = "GET"): HttpURLConnection {
+        var u = url
+        repeat(8) {
+            val c = URL(u).openConnection() as HttpURLConnection
+            c.instanceFollowRedirects = false
+            c.connectTimeout = 15_000; c.readTimeout = 25_000
+            c.requestMethod = method
+            c.setRequestProperty("User-Agent", UA)
+            c.setRequestProperty("Accept", "*/*")
+            c.setRequestProperty("Accept-Encoding", "identity")
+            if (range != null) c.setRequestProperty("Range", range)
+            val code = c.responseCode
+            if (code in 300..399) {
+                val loc = c.getHeaderField("Location") ?: return c
+                c.disconnect(); u = URL(URL(u), loc).toString(); return@repeat
+            }
+            return c
+        }
+        throw Exception(L.t("Demasiadas redirecciones", "Too many redirects"))
+    }
+
+    /** Pregunta al servidor el tamaño, el nombre y si acepta pedazos */
+    private fun probe(j: Job) {
+        val c = open(j.url, "bytes=0-0")
+        try {
+            val code = c.responseCode
+            if (code >= 400) throw Fatal(when (code) {
+                401, 403 -> L.t("La página no deja descargar este enlace desde otra app (pide iniciar sesión o el enlace venció). Bájalo con Chrome.", "The site doesn't allow this link outside the browser (it needs a sign-in or it expired). Download it with Chrome.")
+                404, 410 -> L.t("Ese archivo ya no existe en el servidor", "That file no longer exists on the server")
+                else -> L.t("El servidor respondió ", "The server answered ") + code
+            })
+            j.url = c.url.toString()
+            val type = c.contentType?.substringBefore(';')?.trim()?.lowercase()
+            val disp = c.getHeaderField("Content-Disposition")
+            if (type == "text/html" && disp == null) throw Fatal(L.t("Ese enlace es una página, no un archivo. En Chrome mantén presionado el botón de descarga y copia ese enlace.",
+                "That link is a page, not a file. In Chrome, long-press the download button and copy that link."))
+            j.name = guessName(j.url, disp, type)
+            if (code == 206) {
+                val total = c.getHeaderField("Content-Range")?.substringAfter('/')?.trim()?.toLongOrNull() ?: -1
+                j.size = total; j.ranges = total > 0
+            } else {
+                j.size = c.getHeaderFieldLong("Content-Length", -1); j.ranges = false
+            }
+        } finally { c.disconnect() }
+    }
+
+    fun guessName(url: String, disp: String?, type: String?): String {
+        var n: String? = null
+        if (disp != null) {
+            Regex("filename\\*\\s*=\\s*[^']*''([^;]+)", RegexOption.IGNORE_CASE).find(disp)?.let { n = try { URLDecoder.decode(it.groupValues[1].trim('"'), "UTF-8") } catch (_: Exception) { null } }
+            if (n == null) Regex("filename\\s*=\\s*\"?([^\";]+)\"?", RegexOption.IGNORE_CASE).find(disp)?.let { n = it.groupValues[1].trim() }
+        }
+        if (n.isNullOrBlank()) n = try { URLDecoder.decode(URL(url).path.substringAfterLast('/'), "UTF-8") } catch (_: Exception) { "" }
+        var name = n!!.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), "_").trim().take(150)
+        if (name.isBlank()) name = L.t("descarga", "download")
+        if (!name.contains('.') && type != null) MimeTypeMap.getSingleton().getExtensionFromMimeType(type)?.let { name += ".$it" }
+        return name
+    }
+
+    private fun online(c: Context): Boolean = try {
+        val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val n = cm.activeNetwork; n != null && cm.getNetworkCapabilities(n) != null
+    } catch (_: Exception) { true }
+
+    /** Baja un trabajo completo (lo llama el servicio en su propio hilo) */
+    fun run(c: Context, j: Job) {
+        j.st = St.RUN; j.stop = false; changed()
+        var tries = 0
+        while (!j.stop) {
+            try {
+                if (j.chunks.isEmpty() && j.got.get() == 0L) {
+                    probe(j)
+                    j.conns = conns
+                    if (j.ranges && j.size > 0) {
+                        // pedazos chicos: así las conexiones rápidas agarran más y el final no se queda esperando por una sola
+                        val n = j.conns
+                        val piece = (j.size / (n * 4)).coerceIn(256L * 1024, 16L * 1024 * 1024)
+                        var s = 0L
+                        while (s < j.size) { val e = minOf(s + piece - 1, j.size - 1); j.chunks += Chunk(s, e, 0); s = e + 1 }
+                        RandomAccessFile(j.part, "rw").use { it.setLength(j.size) }
+                    }
+                    save(); changed()
+                }
+                if (j.ranges && j.chunks.isNotEmpty()) multi(c, j) else single(c, j)
+                if (j.stop) break
+                // listo
+                val dest = unique(File(Sorter.downloads, j.name))
+                if (!j.part.renameTo(dest)) { j.part.copyTo(dest, true); j.part.delete() }
+                j.path = dest.absolutePath; j.st = St.DONE; j.finished = System.currentTimeMillis(); j.speed = 0; j.active = 0
+                j.chunks.clear()
+                save(); changed()
+                Ops.scan(c, listOf(dest))
+                return
+            } catch (e: Exception) {
+                if (j.stop) break
+                // sin internet o un error pasajero: esperar y seguir donde iba
+                val net = online(c)
+                j.waitingNet = !net; j.active = 0; j.speed = 0; changed()
+                tries = if (net) tries + 1 else 0
+                if (e is Fatal || e is java.net.MalformedURLException || e is java.net.UnknownHostException && net || tries > 6) { j.st = St.ERROR; j.err = e.message ?: e.javaClass.simpleName; j.waitingNet = false; save(); changed(); return }
+                save()
+                var w = 0L; val until = minOf(30_000L, 1500L * (1 shl minOf(tries, 4)))
+                while (!j.stop && w < until && (net || !online(c))) { Thread.sleep(500); w += 500; if (!net && online(c)) break }
+                j.waitingNet = false
+            }
+        }
+        save(); changed()
+    }
+
+    /** Muchas conexiones a la vez, cada una pide pedazos libres hasta que no quede nada */
+    private fun multi(c: Context, j: Job) {
+        val errors = AtomicLong(0); var fail: Exception? = null
+        val bytes = AtomicLong(0)
+        val threads = (0 until minOf(j.conns, j.chunks.count { !it.done }.coerceAtLeast(1))).map { k ->
+            Thread {
+                RandomAccessFile(j.part, "rw").use { raf ->
+                    while (!j.stop && errors.get() <= j.conns * 3L) {
+                        val ch = synchronized(j) { j.chunks.firstOrNull { !it.done && !it.busy }?.also { it.busy = true } } ?: splitBiggest(j) ?: break
+                        synchronized(j) { j.active++ }
+                        try {
+                            val con = open(j.url, "bytes=${ch.start + ch.pos}-${ch.end}")
+                            try {
+                                if (con.responseCode != 206) throw Exception(L.t("El servidor respondió ", "The server answered ") + con.responseCode)
+                                con.inputStream.use { inp ->
+                                    val buf = ByteArray(64 * 1024)
+                                    while (!j.stop && !ch.done) {
+                                        val want = minOf(buf.size.toLong(), ch.left).toInt()
+                                        if (want <= 0) break
+                                        val r = inp.read(buf, 0, want)
+                                        if (r < 0) break
+                                        synchronized(raf) { raf.seek(ch.start + ch.pos); raf.write(buf, 0, r) }
+                                        ch.pos += r; bytes.addAndGet(r.toLong())
+                                    }
+                                }
+                            } finally { con.disconnect() }
+                            if (!ch.done && !j.stop) throw Exception(L.t("Se cortó la conexión", "The connection dropped"))
+                        } catch (e: Exception) {
+                            errors.incrementAndGet(); fail = e
+                            if (!j.stop) Thread.sleep(800)
+                        } finally {
+                            ch.busy = false
+                            synchronized(j) { j.active = maxOf(0, j.active - 1) }
+                        }
+                    }
+                }
+            }.apply { isDaemon = true; name = "fdl-$k"; start() }
+        }
+        meter(j, bytes) { threads.any { it.isAlive } }
+        threads.forEach { it.join() }
+        if (!j.stop && j.chunks.any { !it.done }) throw (fail ?: Exception(L.t("No terminó", "It didn't finish")))
+    }
+
+    /** Si ya no hay pedazos libres, parte por la mitad el pedazo que más falta (así nadie se queda sin hacer nada al final) */
+    private fun splitBiggest(j: Job): Chunk? = synchronized(j) {
+        val big = j.chunks.filter { it.busy && !it.done }.maxByOrNull { it.left } ?: return null
+        if (big.left < 512 * 1024) return null
+        // el pedazo grande se acorta hasta la mitad de lo que le falta; la otra mitad la baja otra conexión
+        val mid = big.start + big.pos + big.left / 2
+        val tail = Chunk(mid, big.end, 0).also { it.busy = true }
+        big.end = mid - 1
+        j.chunks.add(j.chunks.indexOf(big) + 1, tail)
+        tail
+    }
+
+    /** Un solo pedazo (el servidor no acepta partes): se sigue donde iba si se puede */
+    private fun single(c: Context, j: Job) {
+        val bytes = AtomicLong(0)
+        val from = if (j.part.exists()) j.part.length() else 0L
+        val con = open(j.url, if (from > 0) "bytes=$from-" else null)
+        try {
+            if (con.responseCode >= 400) throw Exception(L.t("El servidor respondió ", "The server answered ") + con.responseCode)
+            val append = from > 0 && con.responseCode == 206
+            if (!append) j.got.set(0) else j.got.set(from)
+            if (j.size <= 0) j.size = con.getHeaderFieldLong("Content-Length", -1).let { if (it > 0) it + (if (append) from else 0) else -1 }
+            j.active = 1; changed()
+            var running = true
+            val m = Thread { meter(j, bytes) { running } }.apply { isDaemon = true; start() }
+            java.io.FileOutputStream(j.part, append).use { out ->
+                con.inputStream.use { inp ->
+                    val buf = ByteArray(64 * 1024)
+                    while (!j.stop) { val r = inp.read(buf); if (r < 0) break; out.write(buf, 0, r); j.got.addAndGet(r.toLong()); bytes.addAndGet(r.toLong()) }
+                }
+            }
+            running = false; m.join(1500)
+            if (!j.stop && j.size > 0 && j.got.get() < j.size) throw Exception(L.t("Se cortó la conexión", "The connection dropped"))
+        } finally { con.disconnect(); j.active = 0 }
+    }
+
+    /** Calcula la velocidad y guarda el avance cada tanto */
+    private fun meter(j: Job, bytes: AtomicLong, alive: () -> Boolean) {
+        val hist = ArrayDeque<Pair<Long, Long>>()
+        var lastSave = System.currentTimeMillis()
+        while (alive() && !j.stop) {
+            Thread.sleep(400)
+            val now = System.currentTimeMillis(); val b = bytes.get()
+            hist.addLast(now to b); while (hist.size > 8) hist.removeFirst()
+            val (t0, b0) = hist.first()
+            j.speed = if (now > t0) (b - b0) * 1000 / (now - t0) else 0
+            if (now - lastSave > 3000) { save(); lastSave = now }
+            changed()
+        }
+    }
+
+    private fun unique(f: File): File {
+        if (!f.exists()) return f
+        val base = f.nameWithoutExtension; val ext = f.extension.let { if (it.isEmpty()) "" else ".$it" }
+        var i = 1
+        while (true) { val g = File(f.parentFile, "$base ($i)$ext"); if (!g.exists()) return g; i++ }
+    }
+
+    fun eta(j: Job): Long = if (j.speed > 0 && j.size > 0) (j.size - j.doneBytes()) / j.speed else -1
+
+    fun fmtTime(s: Long): String = when {
+        s < 0 -> "--"
+        s < 60 -> "$s s"
+        s < 3600 -> "${s / 60} min ${s % 60} s"
+        else -> "${s / 3600} h ${(s % 3600) / 60} min"
+    }
+}
+
+/** El servicio que baja aunque cierres la app, con su notificación */
+class FastDlService : Service() {
+    companion object {
+        fun go(c: Context) {
+            val i = Intent(c, FastDlService::class.java)
+            try { if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i) } catch (_: Exception) { try { c.startService(i) } catch (_: Exception) {} }
+        }
+    }
+    private val h = Handler(Looper.getMainLooper())
+    private val running = HashSet<String>()
+    private var lastNoti = 0L
+
+    override fun onBind(i: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        Prefs.init(applicationContext); L.update(); FastDl.load()
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("fastdl", L.t("Descarga rápida", "Fast download"), NotificationManager.IMPORTANCE_LOW))
+        try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(7300, noti(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(7300, noti())
+        } catch (_: Exception) {}
+    }
+
+    override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
+        when (i?.action) {
+            "pause" -> FastDl.jobs.filter { it.st == FastDl.St.RUN || it.st == FastDl.St.WAIT }.forEach { FastDl.pause(it) }
+        }
+        pump()
+        return START_NOT_STICKY
+    }
+
+    /** Arranca lo que esté esperando (hasta 2 descargas a la vez) y se apaga cuando no queda nada */
+    private fun pump() {
+        val waiting = synchronized(FastDl) { FastDl.jobs.filter { it.st == FastDl.St.WAIT && it.id !in running } }
+        for (j in waiting) {
+            if (running.size >= 2) break
+            running += j.id
+            Thread {
+                try { FastDl.run(applicationContext, j) } catch (_: Exception) {}
+                h.post { running -= j.id; if (j.st == FastDl.St.DONE) doneNoti(j); pump() }
+            }.apply { isDaemon = true; start() }
+        }
+        if (running.isEmpty()) { h.removeCallbacks(tick); stopForegroundCompat(); stopSelf(); return }
+        h.removeCallbacks(tick); h.post(tick)
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            if (running.isEmpty()) return
+            val now = System.currentTimeMillis()
+            if (now - lastNoti > 1000) { lastNoti = now; try { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(7300, noti()) } catch (_: Exception) {} }
+            h.postDelayed(this, 1000)
+        }
+    }
+
+    private fun stopForegroundCompat() { try { if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true) } catch (_: Exception) {} }
+
+    private fun open(): PendingIntent = PendingIntent.getActivity(this, 7301, Intent(this, MainActivity::class.java).putExtra("fastdl", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    private fun noti(): Notification {
+        val act = FastDl.jobs.filter { it.st == FastDl.St.RUN || it.st == FastDl.St.WAIT }
+        val j = act.firstOrNull()
+        val b = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "fastdl") else @Suppress("DEPRECATION") Notification.Builder(this))
+            .setSmallIcon(android.R.drawable.stat_sys_download).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open())
+        if (j == null) return b.setContentTitle(L.t("Descarga rápida", "Fast download")).build()
+        val pct = (j.progress() * 100).toInt()
+        val txt = if (j.waitingNet) L.t("Esperando internet...", "Waiting for internet...")
+            else fmtSize(j.speed) + "/s  ·  " + (if (j.size > 0) "$pct%  ·  " + L.t("faltan ", "") + FastDl.fmtTime(FastDl.eta(j)) + L.t("", " left") else fmtSize(j.doneBytes()))
+        b.setContentTitle(j.name + if (act.size > 1) "  (+${act.size - 1})" else "").setContentText(txt)
+            .setProgress(100, pct, j.size <= 0)
+            .addAction(Notification.Action.Builder(null, L.t("Pausar", "Pause"), PendingIntent.getService(this, 7302, Intent(this, FastDlService::class.java).setAction("pause"), PendingIntent.FLAG_IMMUTABLE)).build())
+        return b.build()
+    }
+
+    private fun doneNoti(j: FastDl.Job) {
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        val f = File(j.path)
+        val pi = PendingIntent.getActivity(this, j.id.hashCode(), Intent(this, MainActivity::class.java).putExtra("openPath", j.path).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "fastdl") else @Suppress("DEPRECATION") Notification.Builder(this))
+            .setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle(L.t("Descarga lista", "Download finished"))
+            .setContentText(f.name + "  ·  " + fmtSize(f.length())).setAutoCancel(true).setContentIntent(pi).build()
+        try { nm.notify(7400 + (j.id.hashCode() and 0xFF), n) } catch (_: Exception) {}
+    }
+
+    override fun onDestroy() { h.removeCallbacksAndMessages(null); super.onDestroy() }
+}
+
+/** Para "Compartir > Descarga rápida" desde Chrome u otra app */
+class FastDlShareActivity : Activity() {
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        Prefs.init(applicationContext); L.update()
+        val text = intent?.getStringExtra(Intent.EXTRA_TEXT) ?: intent?.dataString
+        val url = FastDl.findUrl(text)
+        if (url == null) android.widget.Toast.makeText(this, L.t("No encontré un enlace para descargar", "I didn't find a link to download"), android.widget.Toast.LENGTH_LONG).show()
+        else {
+            FastDl.add(applicationContext, url)
+            android.widget.Toast.makeText(this, L.t("Descargando con Descarga rápida", "Downloading with Fast download"), android.widget.Toast.LENGTH_SHORT).show()
+            startActivity(Intent(this, MainActivity::class.java).putExtra("fastdl", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        }
+        finish(); overridePendingTransition(0, 0)
+    }
+}
+
+/** Mapa de pedazos: cada rayita es un pedazo, se va llenando con color */
+class ChunkMap(c: Context) : View(c) {
+    var job: FastDl.Job? = null
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val r = RectF()
+    private val colors = intArrayOf(0xFF3D7BFF.toInt(), 0xFF8B5CF6.toInt(), 0xFFEC4899.toInt(), 0xFFF97316.toInt(), 0xFFF5A524.toInt(), 0xFF22B07D.toInt(), 0xFF0EA5E9.toInt())
+    override fun onDraw(cv: Canvas) {
+        val j = job ?: return
+        val w = width.toFloat(); val h = height.toFloat()
+        p.color = Pal.card2; r.set(0f, 0f, w, h); cv.drawRoundRect(r, h / 2, h / 2, p)
+        if (j.size <= 0) { p.color = Pal.accent; r.set(0f, 0f, w * (if (j.st == FastDl.St.DONE) 1f else 0.35f), h); cv.drawRoundRect(r, h / 2, h / 2, p); return }
+        cv.save(); val path = android.graphics.Path().apply { addRoundRect(RectF(0f, 0f, w, h), h / 2, h / 2, android.graphics.Path.Direction.CW) }; cv.clipPath(path)
+        val list = synchronized(j) { j.chunks.toList() }
+        if (list.isEmpty()) { p.color = if (j.st == FastDl.St.DONE) Pal.ok else Pal.accent; r.set(0f, 0f, w * j.progress(), h); cv.drawRect(r, p) }
+        list.forEachIndexed { i, ch ->
+            val x0 = w * ch.start / j.size; val len = (ch.end - ch.start + 1).toFloat()
+            val x1 = x0 + w * minOf(ch.pos.toFloat(), len) / j.size
+            p.color = if (ch.done) colors[i % colors.size] else (colors[i % colors.size] and 0x00FFFFFF) or (if (ch.busy) 0xFF000000.toInt() else 0x99000000.toInt())
+            r.set(x0, 0f, maxOf(x1, x0), h); cv.drawRect(r, p)
+        }
+        cv.restore()
+    }
+}
+
+/** La pantalla de Descarga rápida */
+class FastDlScreen(a: MainActivity) : Screen(a) {
+    override val view = FrameLayout(a)
+    private val list = a.vbox()
+    private val cards = HashMap<String, Card>()
+    private val h = Handler(Looper.getMainLooper())
+    private val field: EditText
+    private val clipRow = a.hbox()
+    private var lastSeenClip = Prefs.sp.getString("fdl_clip", "") ?: ""
+    private val loop: Runnable = object : Runnable { override fun run() { cards.values.forEach { it.update() }; h.postDelayed(this, 500) } }
+
+    private inner class Card(val j: FastDl.Job) {
+        val root = a.vbox().apply { background = round(Pal.card, 22f); setPadding(18.dp, 16.dp, 18.dp, 14.dp) }
+        val name = FitTitle(a, j.name, 16f).apply { setTextColor(Pal.text); typeface = android.graphics.Typeface.DEFAULT_BOLD }
+        val pct = a.label("", 30f, Pal.text, true)
+        val info = a.label("", 13f, Pal.sub)
+        val map = ChunkMap(a)
+        val stats = a.hbox()
+        val sSpeed = stat(L.t("Velocidad", "Speed")); val sLeft = stat(L.t("Falta", "Left")); val sConn = stat(L.t("Conexiones", "Connections"))
+        val btns = a.hbox().apply { gravity = Gravity.END }
+        var lastSt: FastDl.St? = null
+        private fun stat(t: String): TextView {
+            val b = a.vbox(); b.addView(a.label(t, 11.5f, Pal.sub)); val v = a.label("--", 14.5f, Pal.text, true); b.addView(v)
+            stats.addView(b, lp(0, WRAP, 1f)); return v
+        }
+        init {
+            root.addView(name, lp(MATCH, WRAP))
+            val row = a.hbox().apply { gravity = Gravity.BOTTOM }
+            row.addView(pct); row.addView(info, lp(0, WRAP, 1f).m(l = 10.dp, b = 5.dp))
+            root.addView(row, lp(MATCH, WRAP).m(t = 4.dp))
+            root.addView(map, lp(MATCH, 12.dp).m(t = 8.dp))
+            root.addView(stats, lp(MATCH, WRAP).m(t = 12.dp))
+            root.addView(btns, lp(MATCH, WRAP).m(t = 10.dp))
+            update()
+        }
+        fun btn(t: String, color: Int, fill: Boolean = false, on: () -> Unit) = a.label(t, 14f, if (fill) Color.WHITE else color, true).apply {
+            gravity = Gravity.CENTER; setPadding(16.dp, 9.dp, 16.dp, 9.dp)
+            background = ripple(round(if (fill) color else Pal.card2, 18f), 18f); setOnClickListener { on() }; press()
+        }
+        fun update() {
+            name.text = j.name
+            map.job = j; map.invalidate()
+            val done = j.doneBytes()
+            pct.text = when (j.st) { FastDl.St.DONE -> "100%"; else -> if (j.size > 0) "${(j.progress() * 1000).toInt() / 10f}%".replace(".0%", "%").let { if (L.es) it.replace('.', ',') else it } else fmtSize(done) }
+            info.text = when (j.st) {
+                FastDl.St.DONE -> fmtSize(File(j.path).length().takeIf { it > 0 } ?: j.size) + "  ·  " + L.t("guardado en Descargas", "saved in Downloads")
+                FastDl.St.ERROR -> j.err
+                FastDl.St.PAUSE -> L.t("En pausa", "Paused") + if (j.size > 0) "  ·  " + fmtSize(done) + " / " + fmtSize(j.size) else ""
+                FastDl.St.WAIT -> L.t("Preparando...", "Getting ready...")
+                FastDl.St.RUN -> if (j.waitingNet) L.t("Sin internet: sigue sola cuando vuelva", "No internet: it continues when it's back")
+                    else if (j.size > 0) fmtSize(done) + " / " + fmtSize(j.size) else L.t("Bajando...", "Downloading...")
+            }
+            info.setTextColor(if (j.st == FastDl.St.ERROR) Pal.danger else Pal.sub)
+            val run = j.st == FastDl.St.RUN
+            stats.visibility = if (j.st == FastDl.St.DONE || j.st == FastDl.St.ERROR) View.GONE else View.VISIBLE
+            sSpeed.text = if (run) fmtSize(j.speed) + "/s" else "--"
+            sLeft.text = if (run) FastDl.fmtTime(FastDl.eta(j)) else "--"
+            sConn.text = if (run) "${j.active} / ${if (j.ranges) j.conns else 1}" else if (j.chunks.isEmpty() && j.size > 0 && !j.ranges) "1" else "${j.conns}"
+            if (lastSt != j.st) {
+                lastSt = j.st
+                btns.removeAllViews()
+                when (j.st) {
+                    FastDl.St.RUN, FastDl.St.WAIT -> btns.addView(btn(L.t("Pausar", "Pause"), Pal.text) { FastDl.pause(j) })
+                    FastDl.St.PAUSE, FastDl.St.ERROR -> {
+                        btns.addView(btn(L.t("Quitar", "Remove"), Pal.sub) { FastDl.remove(j, false) }, lp(WRAP, WRAP).m(r = 8.dp))
+                        btns.addView(btn(if (j.st == FastDl.St.ERROR) L.t("Intentar otra vez", "Try again") else L.t("Seguir", "Resume"), Pal.accent, true) {
+                            if (j.st == FastDl.St.ERROR && j.chunks.none { it.pos > 0 }) { j.chunks.clear(); j.got.set(0) }
+                            FastDl.start(a, j)
+                        })
+                    }
+                    FastDl.St.DONE -> {
+                        btns.addView(btn(L.t("Quitar de la lista", "Remove from list"), Pal.sub) { FastDl.remove(j, false) }, lp(WRAP, WRAP).m(r = 8.dp))
+                        btns.addView(btn(L.t("Abrir", "Open"), Pal.accent, true) { val f = File(j.path); if (f.exists()) Open.smart(a, f) else a.toast(L.t("Ese archivo ya no existe", "That file no longer exists")) })
+                    }
+                }
+            }
+        }
+    }
+
+    init {
+        view.setBackgroundColor(Pal.bg)
+        FastDl.load()
+        val outer = a.vbox()
+        val bar = a.hbox().apply { setPadding(6.dp, 6.dp, 6.dp, 6.dp); minimumHeight = 60.dp; gravity = Gravity.CENTER_VERTICAL }
+        bar.addView(a.iconBtn("back") { a.onBackPressed() })
+        bar.addView(a.label(L.t("Descarga rápida", "Fast download"), 20f, Pal.text, true, 1), lp(0, WRAP, 1f).m(l = 4.dp))
+        bar.addView(a.iconBtn("more") { menu(it) })
+        outer.addView(bar, lp(MATCH, WRAP))
+        val col = a.vbox().apply { setPadding(16.dp, 4.dp, 16.dp, 40.dp) }
+        outer.addView(ScrollView(a).apply { addView(col) }, lp(MATCH, 0, 1f))
+        view.addView(outer, FrameLayout.LayoutParams(MATCH, MATCH))
+
+        // pegar un enlace
+        val box = a.vbox().apply { background = round(Pal.card, 22f); setPadding(16.dp, 14.dp, 16.dp, 16.dp) }
+        box.addView(a.label(L.t("Pega el enlace del archivo", "Paste the file's link"), 14.5f, Pal.text, true))
+        val row = a.hbox().apply { gravity = Gravity.CENTER_VERTICAL }
+        field = EditText(a).apply {
+            hint = "https://..."; textSize = 15f; setTextColor(Pal.text); setHintTextColor(Pal.sub); setSingleLine(); background = round(Pal.card2, 16f)
+            setPadding(14.dp, 12.dp, 14.dp, 12.dp); inputType = InputType.TYPE_TEXT_VARIATION_URI; imeOptions = EditorInfo.IME_ACTION_GO
+            setOnEditorActionListener { _, _, _ -> go(); true }
+        }
+        row.addView(field, lp(0, WRAP, 1f))
+        row.addView(a.iconBtn("paste", Pal.accent) { clip()?.let { field.setText(it); field.setSelection(it.length) } ?: a.toast(L.t("No hay un enlace copiado", "No link copied")) }, lp(WRAP, WRAP).m(l = 4.dp))
+        box.addView(row, lp(MATCH, WRAP).m(t = 10.dp))
+        val goBtn = a.hbox().apply {
+            gravity = Gravity.CENTER; setPadding(14.dp, 13.dp, 14.dp, 13.dp); background = ripple(round(Pal.accent, 18f), 18f)
+            addView(android.widget.ImageView(a).apply { setImageDrawable(Ic("download", Color.WHITE)) }, lp(20.dp, 20.dp).m(r = 8.dp))
+            addView(a.label(L.t("Descargar", "Download"), 15.5f, Color.WHITE, true))
+            setOnClickListener { go() }; press()
+        }
+        box.addView(goBtn, lp(MATCH, WRAP).m(t = 12.dp))
+        // conexiones
+        val cr = a.hbox().apply { gravity = Gravity.CENTER_VERTICAL }
+        cr.addView(a.label(L.t("Conexiones a la vez", "Connections at once"), 13.5f, Pal.sub), lp(0, WRAP, 1f))
+        val chips = ArrayList<TextView>()
+        fun paint() = chips.forEachIndexed { i, t -> val on = FastDl.CONNS[i] == FastDl.conns; t.setTextColor(if (on) Color.WHITE else Pal.text); t.background = round(if (on) Pal.accent else Pal.card2, 14f) }
+        FastDl.CONNS.forEach { n ->
+            val t = a.label("$n", 13.5f, Pal.text, true).apply { gravity = Gravity.CENTER; setPadding(12.dp, 7.dp, 12.dp, 7.dp); setOnClickListener { FastDl.conns = n; paint() }; press() }
+            chips += t; cr.addView(t, lp(WRAP, WRAP).m(l = 6.dp))
+        }
+        paint()
+        box.addView(cr, lp(MATCH, WRAP).m(t = 14.dp))
+        col.addView(box, lp(MATCH, WRAP))
+
+        // enlace copiado
+        clipRow.visibility = View.GONE
+        col.addView(clipRow, lp(MATCH, WRAP).m(t = 12.dp))
+
+        col.addView(a.label(L.t("En Chrome: mantén presionado el enlace de descarga > Compartir > Descarga rápida. O cópialo y pégalo aquí.",
+            "In Chrome: long-press the download link > Share > Fast download. Or copy it and paste it here."), 12.5f, Pal.sub).apply { setPadding(6.dp, 12.dp, 6.dp, 4.dp); setLineSpacing(0f, 1.2f) }, lp(MATCH, WRAP))
+        col.addView(list, lp(MATCH, WRAP).m(t = 10.dp))
+        rebuild()
+        FastDl.onChange = { refresh() }
+        h.post(loop)
+    }
+
+    private fun clip(): String? = try {
+        val cm = a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        FastDl.findUrl(cm.primaryClip?.getItemAt(0)?.coerceToText(a))
+    } catch (_: Exception) { null }
+
+    private fun go() {
+        val u = FastDl.findUrl(field.text) ?: run { a.toast(L.t("Escribe o pega un enlace que empiece con http", "Type or paste a link starting with http")); return }
+        field.setText("")
+        (a.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(field.windowToken, 0)
+        FastDl.add(a, u)
+        rebuild()
+    }
+
+    private fun showClip() {
+        val u = clip()
+        clipRow.removeAllViews()
+        if (u == null || u == lastSeenClip || FastDl.jobs.any { it.url == u }) { clipRow.visibility = View.GONE; return }
+        clipRow.background = round(Pal.accentSoft, 18f); clipRow.setPadding(14.dp, 10.dp, 8.dp, 10.dp); clipRow.gravity = Gravity.CENTER_VERTICAL
+        val t = a.vbox()
+        t.addView(a.label(L.t("¿Descargar el enlace copiado?", "Download the copied link?"), 14f, Pal.text, true))
+        t.addView(a.label(u, 12f, Pal.sub, lines = 1).apply { ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
+        clipRow.addView(t, lp(0, WRAP, 1f))
+        clipRow.addView(a.label(L.t("No", "No"), 14f, Pal.sub, true).apply { setPadding(12.dp, 8.dp, 12.dp, 8.dp); setOnClickListener { lastSeenClip = u; Prefs.sp.edit().putString("fdl_clip", u).apply(); clipRow.visibility = View.GONE } })
+        clipRow.addView(a.label(L.t("Descargar", "Download"), 14f, Color.WHITE, true).apply { setPadding(14.dp, 8.dp, 14.dp, 8.dp); background = round(Pal.accent, 14f)
+            setOnClickListener { lastSeenClip = u; Prefs.sp.edit().putString("fdl_clip", u).apply(); clipRow.visibility = View.GONE; FastDl.add(a, u); rebuild() } })
+        clipRow.visibility = View.VISIBLE; clipRow.popIn(0, 10f)
+    }
+
+    private fun refresh() {
+        val ids = synchronized(FastDl) { FastDl.jobs.map { it.id } }
+        if (ids.toSet() != cards.keys) rebuild()
+    }
+
+    private fun rebuild() {
+        list.removeAllViews()
+        val js = synchronized(FastDl) { FastDl.jobs.toList() }
+        val keep = js.map { it.id }.toSet()
+        cards.keys.retainAll(keep)
+        if (js.isEmpty()) {
+            list.addView(a.label(L.t("Aquí salen tus descargas. Cada una se baja en muchos pedazos a la vez y, si se corta el internet, sigue donde iba.",
+                "Your downloads show up here. Each one downloads in many pieces at once and, if the internet drops, continues where it left off."), 14f, Pal.sub).apply {
+                gravity = Gravity.CENTER; setPadding(20.dp, 30.dp, 20.dp, 30.dp); setLineSpacing(0f, 1.25f) }, lp(MATCH, WRAP))
+            return
+        }
+        js.forEachIndexed { i, j ->
+            val c = cards.getOrPut(j.id) { Card(j).also { it.root.popIn(i * 40L, 14f) } }
+            (c.root.parent as? android.view.ViewGroup)?.removeView(c.root)
+            list.addView(c.root, lp(MATCH, WRAP).m(b = 12.dp))
+            c.update()
+        }
+    }
+
+    private fun menu(v: View) {
+        Dlg(a).title(L.t("Descarga rápida", "Fast download"))
+            .option("check", L.t("Quitar las terminadas de la lista", "Remove finished from the list")) { FastDl.clearDone() }
+            .option("folder", L.t("Abrir Descargas", "Open Downloads")) { a.push(FilesScreen(a, Mode.Folder(Sorter.downloads))) }
+            .btn(L.t("Cerrar", "Close"), Pal.sub).show()
+    }
+
+    override fun resume() { showClip(); rebuild() }
+    override fun back(): Boolean { closed(); return false }
+    override fun closed() { h.removeCallbacks(loop); if (FastDl.onChange != null) FastDl.onChange = null }
+}
